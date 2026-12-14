@@ -129,6 +129,66 @@ void Device::showTouch(bool show)
     qInfo() << getSerial() << " show touch " << (show ? "enable" : "disable");
 }
 
+// 解析 wm size 的一行，如 "Physical size: 2064x3096" / "Override size: 1080x1920"
+static QSize parseWmSizeLine(const QString &line)
+{
+    const int colon = line.indexOf(QLatin1Char(':'));
+    if (colon < 0) {
+        return QSize();
+    }
+    const QStringList wh = line.mid(colon + 1).trimmed().split(QLatin1Char('x'), Qt::SkipEmptyParts);
+    if (wh.size() != 2) {
+        return QSize();
+    }
+    bool okW = false;
+    bool okH = false;
+    const int w = wh.at(0).trimmed().toInt(&okW);
+    const int h = wh.at(1).trimmed().toInt(&okH);
+    return (okW && okH) ? QSize(w, h) : QSize();
+}
+
+void Device::detectDevicePhysicalSize()
+{
+    auto *adb = new qsc::AdbProcess();
+    connect(adb, &qsc::AdbProcess::adbProcessResult, this, [this, adb](qsc::AdbProcess::ADB_EXEC_RESULT processResult) {
+        if (qsc::AdbProcess::AER_SUCCESS_START == processResult) {
+            return;
+        }
+        if (qsc::AdbProcess::AER_SUCCESS_EXEC != processResult) {
+            adb->deleteLater();
+            return;
+        }
+
+        const QString out = adb->getStdOut();
+        adb->deleteLater();
+
+        // wm size 输出形如：
+        //   Physical size: 2064x3096
+        //   Override size: 1080x1920   (仅当设置过显示尺寸覆盖时才有)
+        QSize physical;
+        QSize overrideSize;
+        const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (const QString &line : lines) {
+            if (line.contains(QStringLiteral("Override size"), Qt::CaseInsensitive)) {
+                overrideSize = parseWmSizeLine(line);
+            } else if (line.contains(QStringLiteral("Physical size"), Qt::CaseInsensitive)) {
+                physical = parseWmSizeLine(line);
+            }
+        }
+
+        // 优先 Override（实际投屏尺寸），其次 Physical
+        const QSize size = overrideSize.isValid() ? overrideSize : physical;
+        if (!size.isValid() || !m_controller) {
+            qWarning() << "could not detect device physical size from 'wm size':" << out.trimmed();
+            return;
+        }
+
+        m_controller->setDeviceSize(size);
+        qInfo() << "device physical size:" << size;
+    });
+    adb->execute(getSerial(), { QStringLiteral("shell"), QStringLiteral("wm size") });
+}
+
 bool Device::isReversePort(quint16 port)
 {
     if (m_server && m_server->isReverse() && port == m_server->getParams().localPort) {
@@ -218,6 +278,9 @@ void Device::initSignals()
                         m_controller->recvDeviceMsg(&deviceMsg);
                     }
                 });
+
+                // 取设备物理分辨率，作为鼠标移动基准（与视频编码分辨率解耦）
+                detectDevicePhysicalSize();
 
                 // 显示界面时才自动息屏（m_params.display）
                 if (m_params.closeScreen && m_params.display && m_controller) {

@@ -1,4 +1,6 @@
 #include "inputconvertgame.h"
+#include "inputconvertmoba.h"
+#include <QDateTime>
 #include <QDebug>
 #include <QRandomGenerator>
 
@@ -24,6 +26,45 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
     }
 
     // identify keys
+    const bool toggleMode = m_ctrlSteerWheel.mobaWheel.toggleMode;
+    const bool isDirectionKey = key == node.data.steerWheel.up.key || key == node.data.steerWheel.right.key
+                                || key == node.data.steerWheel.down.key || key == node.data.steerWheel.left.key;
+    if (toggleMode && isDirectionKey) {
+        if (!keyPress) {
+            // Toggle mode ignores keyboard direction key release completely.
+            return;
+        }
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const int combineDelayMs = m_keyMap.getMobaWheelMap().data.mobaWheel.directionCombineDelayMs;
+        bool hasLatchedDirection = m_ctrlSteerWheel.pressedUp || m_ctrlSteerWheel.pressedRight
+                                   || m_ctrlSteerWheel.pressedDown || m_ctrlSteerWheel.pressedLeft;
+        const qint64 elapsed = now - m_ctrlSteerWheel.lastDirectionKeyTime;
+        const bool combine = combineDelayMs > 0 && hasLatchedDirection && m_ctrlSteerWheel.lastDirectionKeyTime > 0
+                             && elapsed >= 0 && elapsed <= combineDelayMs;
+        if (!combine) {
+            // After the combine window, a new direction key replaces the latched direction.
+            m_ctrlSteerWheel.pressedUp = false;
+            m_ctrlSteerWheel.pressedRight = false;
+            m_ctrlSteerWheel.pressedDown = false;
+            m_ctrlSteerWheel.pressedLeft = false;
+        } else if (key == node.data.steerWheel.up.key) {
+            m_ctrlSteerWheel.pressedUp = true;
+            m_ctrlSteerWheel.pressedDown = false;
+        } else if (key == node.data.steerWheel.down.key) {
+            m_ctrlSteerWheel.pressedDown = true;
+            m_ctrlSteerWheel.pressedUp = false;
+        } else if (key == node.data.steerWheel.left.key) {
+            m_ctrlSteerWheel.pressedLeft = true;
+            m_ctrlSteerWheel.pressedRight = false;
+        } else if (key == node.data.steerWheel.right.key) {
+            m_ctrlSteerWheel.pressedRight = true;
+            m_ctrlSteerWheel.pressedLeft = false;
+        }
+        m_ctrlSteerWheel.lastDirectionKeyTime = now;
+        if (m_moba) {
+            m_moba->onMobaToggleKeyboardDirection();
+        }
+    }
     if (key == node.data.steerWheel.up.key) {
         m_ctrlSteerWheel.pressedUp = keyPress;
         m_ctrlSteerWheel.clickPos = node.data.steerWheel.up.pos;
@@ -123,6 +164,9 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
     m_ctrlSteerWheel.delayData.queuePos.clear();
     // last key release and timer no active, active timer to detouch
     if (pressedNum == 0) {
+        if (toggleMode) {
+            return;
+        }
 
         if (m_ctrlSteerWheel.mobaWheel.mouseWheeling)
             return;
@@ -142,8 +186,8 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
         if (m_ctrlSteerWheel.simulateWheel && distance >= node.data.steerWheel.up.extendOffset) {
             //qDebug() << "steer move center";
             updatePosition(m_ctrlSteerWheel.centerPos);
-            m_ctrlSteerWheel.delayData.path = generateBezierPath();
-            getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 1, 0, frame, m_ctrlSteerWheel.delayData.path);
+            m_ctrlSteerWheel.delayData.path = generateBezierPath(m_ctrlSteerWheel.delayData.historyPoints);
+            getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
             return;
         }
 
@@ -197,8 +241,8 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
 
         m_touchInjector->downId(id, centerPos);
         m_ctrlSteerWheel.delayData.currentPos = centerPos;
-        m_ctrlSteerWheel.delayData.path = generateBezierPath();
-        getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 1, 0, frame, m_ctrlSteerWheel.delayData.path);
+        m_ctrlSteerWheel.delayData.path = generateBezierPath(m_ctrlSteerWheel.delayData.historyPoints);
+        getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
     } else {
         bool slowEnd = true;
         if (boostKey) {
@@ -223,6 +267,6 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
             return;
 
         m_ctrlSteerWheel.delayData.path = generateLinePath(startPos, endPos);
-        getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, slowEnd, 1, 0, frame, m_ctrlSteerWheel.delayData.path);
+        getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, slowEnd, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
     }
 }

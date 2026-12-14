@@ -112,5 +112,8 @@ QPointF TouchManager::calcFrameAbsolutePos(QPointF relativePos)
 }
 
 void TouchManager::resetTouchID(int id, int key) {
+    if (id < 0 || id >= m_multiTouchID.size()) {
+        return;
+    }
     m_multiTouchID[id] = key;
 }

@@ -18,8 +18,6 @@ class KeyMap : public QObject
 {
     Q_OBJECT
 
-
-
 public:
     enum KeyMapType
     {
@@ -36,7 +34,8 @@ public:
         KMT_PRESS_RELEASE,
         KMT_MOBA_WHEEL,
         KMT_MOBA_SKILL,
-        KMT_BURST_CLICK
+        KMT_BURST_CLICK,
+        KMT_MOBA_ATTACK // MOBA 普通攻击：默认/小兵/拆塔循环点击 + 鼠标方位映射
     };
     Q_ENUM(KeyMapType)
 
@@ -47,6 +46,12 @@ public:
         AT_MOUSE = 1,
     };
     Q_ENUM(ActionType)
+
+    enum class MobaWheelMouseMode
+    {
+        Hold = 0,
+        Toggle,
+    };
 
     struct DelayClickNode
     {
@@ -69,7 +74,7 @@ public:
         QPointF pos = QPointF(0, 0);                           // normal key
         QPointF extendPos = QPointF(0, 0);                     // for drag
         double extendOffset = 0.0;                             // for steerWheel
-        double radius = 0.0;                           // for click
+        double radius = 0.0;                                   // for click
         DelayClickNode delayClickNodes[MAX_DELAY_CLICK_NODES]; // for multi clicks
         int delayClickNodesCount = 0;
         AndroidKeycode androidKey = AKEYCODE_UNKNOWN; // for key press
@@ -78,14 +83,14 @@ public:
 
         //        int secondNodesCount = 0;
         KeyNode(
-                ActionType type = AT_INVALID,
-                int key = Qt::Key_unknown,
-                QPointF pos = QPointF(0, 0),
-                QPointF extendPos = QPointF(0, 0),
-                double extendOffset = 0.0,
-                AndroidKeycode androidKey = AKEYCODE_UNKNOWN)
-                : type(type), key(key), pos(pos), extendPos(extendPos), extendOffset(extendOffset),
-                  androidKey(androidKey) {
+            ActionType type = AT_INVALID,
+            int key = Qt::Key_unknown,
+            QPointF pos = QPointF(0, 0),
+            QPointF extendPos = QPointF(0, 0),
+            double extendOffset = 0.0,
+            AndroidKeycode androidKey = AKEYCODE_UNKNOWN)
+            : type(type), key(key), pos(pos), extendPos(extendPos), extendOffset(extendOffset), androidKey(androidKey)
+        {
         }
     };
 
@@ -116,7 +121,7 @@ public:
             struct
             {
                 QPointF centerPos = { 0.0, 0.0 };
-                KeyNode left, right, up, down, switchKey,fixedKey;
+                KeyNode left, right, up, down, switchKey, fixedKey;
                 KeyNode boost;
                 double scaleRatio = 0.6;
                 bool simulateWheel = true;
@@ -155,24 +160,40 @@ public:
                 QPointF pressPos = { 0.0, 0.0 };
                 QPointF releasePos = { 0.0, 0.0 };
             } pressRelease;
-            struct {
+            struct
+            {
                 KeyNode keyNode;
                 KeyNode cancelSkill;
-                QPointF centerPos = {0.0, 0.0};
-                QPointF wheelPos = {0.2, 0.75};
+                KeyNode releaseKey;
+                QPointF centerPos = { 0.0, 0.0 };
+                QPointF wheelPos = { 0.2, 0.75 };
                 double speedRatio = 3.0;
                 double skillOffset = 1.0;
+                MobaWheelMouseMode mouseMode = MobaWheelMouseMode::Hold;
+                int directionCombineDelayMs = 100;
             } mobaWheel;
-            struct {
+            struct
+            {
                 KeyNode keyNode;
                 double skillRatio = 3.0;
                 bool stopMove = false;
                 bool quickCast = false;
             } mobaSkill;
-            struct {
+            struct
+            {
                 KeyNode keyNode;
                 double rate = 10;
             } burstClick;
+            struct
+            {
+                KeyNode keyNode;              // 普通攻击键，JSON 缺省为鼠标左键
+                QPointF attackPos = { 0.0, 0.0 }; // 普通攻击按钮坐标
+                QPointF minionPos = { 0.0, 0.0 }; // 小兵按钮坐标（Shift）
+                QPointF towerPos = { 0.0, 0.0 };  // 拆塔按钮坐标（Alt）
+                double rate = 10;             // 循环点击频率
+                double skillRatio = 3.3;      // 鼠标方位映射灵敏度，与技能算法一致
+                KeyNode directionKey;         // 鼠标方位映射键，缺省 Space（按住生效）
+            } mobaAttack;
             DATA() {}
             ~DATA() {}
         } data;
@@ -197,11 +218,13 @@ public:
     bool isValidSteerWheelMap();
 
     bool isValidMobaWheel();
+    bool isValidMobaAttack();
 
     const KeyMap::KeyMapNode &getMouseMoveMap();
     const KeyMap::KeyMapNode &getSteerWheelMap();
     const KeyMap::KeyMapNode &getMobaWheelMap();
     bool getCustomMouseClick() const;
+
 private:
     // set up the reverse map from key/event event to keyMapNode
     void makeReverseMap();
@@ -263,8 +286,11 @@ private:
 
     bool checkForBurstClick(const QJsonObject &node);
 
-    void setBoost(const QJsonObject &node, KeyMapNode &keyMapNode);
+    void setMobaAttackMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObject &node, KeyMap::KeyMapType type);
 
+    bool checkForMobaAttack(const QJsonObject &node);
+
+    void setBoost(const QJsonObject &node, KeyMapNode &keyMapNode);
 
 private:
     static QString s_keyMapPath;
@@ -291,7 +317,6 @@ private:
     // reverse map of key/mouse event
     QMultiHash<int, KeyMapNode *> m_rmapKey;
     QMultiHash<int, KeyMapNode *> m_rmapMouse;
-
 };
 
 #endif // KEYMAP_H

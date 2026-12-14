@@ -61,6 +61,23 @@ void Controller::updateScript(const QString &gameScript)
     }
     Q_ASSERT(m_inputConvert);
     connect(m_inputConvert, &InputConvertBase::grabCursor, this, &Controller::grabCursor);
+
+    // 切换 keymap 会重建 InputConvert，需要把已探测到的设备尺寸重新注入
+    if (m_deviceSize.isValid()) {
+        m_inputConvert->setMouseMoveRefSize(m_deviceSize);
+    }
+}
+
+void Controller::setDeviceSize(const QSize &size)
+{
+    if (size.width() <= 0 || size.height() <= 0) {
+        return;
+    }
+    m_deviceSize = QSize(qMax(size.width(), size.height()),
+                         qMin(size.width(), size.height()));
+    if (m_inputConvert) {
+        m_inputConvert->setMouseMoveRefSize(m_deviceSize);
+    }
 }
 
 bool Controller::isCurrentCustomKeymap() const {

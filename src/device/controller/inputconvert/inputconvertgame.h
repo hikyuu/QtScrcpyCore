@@ -16,9 +16,14 @@
 #include "maskwidget.h"
 #include "touchinjectoradapter.h"
 #include "touchmanager.h"
+#include "inputconvertgame_utils.h"
 
 #define MULTI_TOUCH_MAX_NUM 10
 const int MAX_HISTORY = 3; // 保留最近3个点
+
+class InputConvertMoba;
+class MobaWheelToggleMode;
+
 class InputConvertGame : public InputConvertNormal
 {
     Q_OBJECT
@@ -39,8 +44,14 @@ public:
 
     void loadKeyMap(const QString &json);
 
+    virtual void setMouseMoveRefSize(const QSize &size);
+
 protected:
     void updateSize(const QSize &frameSize, const QSize &showSize);
+
+    // 鼠标移动基准 = 设备物理分辨率(长边×短边)。
+    // 连接设备时由 Device 注入；未取到时回退默认值(= keymap 调参基准)。
+    QSize m_mouseMoveRefSize = QSize(3096, 2064);
 
     void sendKeyEvent(AndroidKeyeventAction action, AndroidKeycode keyCode);
 
@@ -103,6 +114,12 @@ private slots:
 private:
 #include "inputconvertgame_vars.h"
 
+    // MOBA helper module
+    InputConvertMoba *m_moba = nullptr;
+
+    friend class InputConvertMoba;
+    friend class MobaWheelToggleMode;
+
     void processRotaryTable(const KeyMap::KeyMapNode &node, const QKeyEvent *constpos);
     void switchMouse(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
     void processDualMode(KeyMap::KeyMapNode &node, const QKeyEvent *from);
@@ -119,6 +136,8 @@ private:
     void processMobaMouseMoveInternal();
 
     bool processMobaMouseClick(const QMouseEvent *from);
+
+    void processMobaWheelKey(const QKeyEvent *from);
 
     static double calcDistance(const QPointF &point1, const QPointF &point2);
 
@@ -146,7 +165,6 @@ private:
 
     bool mouseMove(const QPointF &currentConvertPos);
 
-    static double generateDouble(double min, double max);
 
     void generateArcPath(const QPointF &start, const QPointF &end);
 
@@ -161,21 +179,13 @@ private:
 
     void updatePosition(const QPointF &newPos);
 
-    QVector<QPointF> calculateControlPoints() const;
-
-    QPainterPath generateBezierPath();
-
     bool checkOutOfBoundary(const QPoint &pos, int oneOfSevenWidth, int oneOfSevenHeight) const;
-
-    static QPointF generatePos(QPointF pos, double radius, double k);
 
     void activated(bool isActive) override;
 
     void keyboard(void *pVoid) override;
 
-    void prepareToDelete() override;
-
-    static QPainterPath generateLinePath(QPointF start, QPointF end);
+    void prepareToDelete() override;    
 
     static QPointF pointAtPercent(const QPointF &start, const QPointF &end, double percent);
 

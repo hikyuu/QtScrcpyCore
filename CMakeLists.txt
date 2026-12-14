@@ -67,9 +67,15 @@ set(QSC_DEVICE_SOURCES
     src/device/controller/inputconvert/inputconvertnormal.cpp
     src/device/controller/inputconvert/inputconvertgame.h
     src/device/controller/inputconvert/inputconvertgame.cpp
+    src/device/controller/inputconvert/inputconvertmoba.h
+    src/device/controller/inputconvert/inputconvertmoba.cpp
+    src/device/controller/inputconvert/inputconvertgame_utils.h
+    src/device/controller/inputconvert/inputconvertgame_utils.cpp
     src/device/controller/inputconvert/game/mouseevent.cpp
     src/device/controller/inputconvert/game/steerwheel.cpp
     src/device/controller/inputconvert/game/moba/mobautils.cpp
+    src/device/controller/inputconvert/game/moba/mobawheeltogglemode.h
+    src/device/controller/inputconvert/game/moba/mobawheeltogglemode.cpp
     src/device/controller/inputconvert/controlmsg.h
     src/device/controller/inputconvert/controlmsg.cpp
     src/device/controller/inputconvert/keymap/keymap.h
@@ -125,6 +131,7 @@ add_library(QtScrcpyCore STATIC
 )
 
 target_link_libraries(QtScrcpyCore PRIVATE
+    Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network
 )

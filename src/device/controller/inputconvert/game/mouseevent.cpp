@@ -1,6 +1,11 @@
 // extracted from inputconvertgame.cpp
-#include <Windows.h>
 #include "inputconvertgame.h"
+#include <Windows.h>
+
+// 鼠标视角移动的基准分辨率：设备物理分辨率(长边×短边)，连接设备时由 Device 经
+// Controller 注入 m_mouseMoveRefSize（未取到时回退 3096x2064，与 keymap 调参基准一致）。
+// 用它替代 m_frameSize，使鼠标手感与视频编码分辨率(max_size)彻底解耦：
+// 否则 max_size 从 3096 改到 1920 时，视角转动速度会变成 1.61 倍。
 
 void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
 {
@@ -17,9 +22,11 @@ void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
 
     const QPointF speedRatio = m_currentSpeedRatio;
 
+    const qreal refW = m_mouseMoveRefSize.width();
+    const qreal refH = m_mouseMoveRefSize.height();
     QPointF currentConvertPos(
-        m_ctrlMouseMove.lastConvertPos.x() + dx / (speedRatio.x() * m_frameSize.width()),
-        m_ctrlMouseMove.lastConvertPos.y() + dy / (speedRatio.y() * m_frameSize.height()));
+        m_ctrlMouseMove.lastConvertPos.x() + dx / (speedRatio.x() * refW),
+        m_ctrlMouseMove.lastConvertPos.y() + dy / (speedRatio.y() * refH));
 
     m_ctrlMouseMove.lastConvertPos = currentConvertPos;
     m_ctrlMouseMove.processedPos = currentConvertPos;
@@ -102,9 +109,11 @@ bool InputConvertGame::processMouseMove(const QMouseEvent *from)
         qDebug() << "mouse move distance_raw:" << distance_raw;
     }
 
+    const qreal refW = m_mouseMoveRefSize.width();
+    const qreal refH = m_mouseMoveRefSize.height();
     QPointF currentConvertPos(
-        m_ctrlMouseMove.lastConvertPos.x() + distance_raw.x() / (speedRatio.x() * m_frameSize.width()),
-        m_ctrlMouseMove.lastConvertPos.y() + distance_raw.y() / (speedRatio.y() * m_frameSize.height()));
+        m_ctrlMouseMove.lastConvertPos.x() + distance_raw.x() / (speedRatio.x() * refW),
+        m_ctrlMouseMove.lastConvertPos.y() + distance_raw.y() / (speedRatio.y() * refH));
 
     if (!m_ctrlMouseMove.needResetTouch) {
         bool boundary = false;

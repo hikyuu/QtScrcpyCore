@@ -3,48 +3,62 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 
-#include "devicemanage.h"
-#include "device.h"
 #include "demuxer.h"
+#include "device.h"
+#include "devicemanage.h"
 
-namespace qsc {
+namespace qsc
+{
 
 #define DM_MAX_DEVICES_NUM 1000
 
-IDeviceManage& IDeviceManage::getInstance() {
-    static DeviceManage dm;
-    return dm;
-}
-
-DeviceManage::DeviceManage() {
-    Demuxer::init();
-}
-
-DeviceManage::~DeviceManage() {
-    Demuxer::deInit();
-}
-
-QPointer<IDevice> DeviceManage::getDevice(const QString &serial)
-{
-    if (!m_devices.contains(serial)) {
-        return QPointer<IDevice>();
+    IDeviceManage &IDeviceManage::getInstance()
+    {
+        static DeviceManage dm;
+        return dm;
     }
-    return m_devices[serial];
-}
 
-bool DeviceManage::connectDevice(qsc::DeviceParams params)
-{
-    if (params.serial.trimmed().isEmpty()) {
-        return false;
+    DeviceManage::DeviceManage()
+    {
+        Demuxer::init();
     }
-    if (m_devices.contains(params.serial)) {
-        return false;
+
+    DeviceManage::~DeviceManage()
+    {
+        Demuxer::deInit();
     }
-    if (DM_MAX_DEVICES_NUM < m_devices.size()) {
-        qInfo("over the maximum number of connections");
-        return false;
+
+    QPointer<IDevice> DeviceManage::getDevice(const QString &serial)
+    {
+        if (!m_devices.contains(serial)) {
+            return QPointer<IDevice>();
+        }
+        return m_devices[serial];
     }
-    /*
+
+    QStringList DeviceManage::getConnectedSerials()
+    {
+        return m_devices.keys();
+    }
+
+    bool DeviceManage::connectDevice(qsc::DeviceParams params)
+    {
+        if (params.serial.trimmed().isEmpty()) {
+            return false;
+        }
+        if (m_devices.contains(params.serial)) {
+            if (!m_devices.value(params.serial).isNull()) {
+                return false;
+            }
+            // 上一次会话在 server 启动成功前就被停止，deviceDisconnected 没发出，
+            // 这里会残留一个空指针条目；直接丢弃，否则该设备将永远无法再启动
+            m_devices.remove(params.serial);
+        }
+        if (DM_MAX_DEVICES_NUM < m_devices.size()) {
+            qInfo("over the maximum number of connections");
+            return false;
+        }
+        /*
     // 没有必要分配端口，都用27183即可，连接建立以后server会释放监听的
     quint16 port = 0;
     if (params.useReverse) {
@@ -58,84 +72,90 @@ bool DeviceManage::connectDevice(qsc::DeviceParams params)
         }
     }
     */
-    IDevice *device = new Device(params);
-    connect(device, &Device::deviceConnected, this, &DeviceManage::onDeviceConnected);
-    connect(device, &Device::deviceDisconnected, this, &DeviceManage::onDeviceDisconnected);
+        IDevice *device = new Device(params);
+        connect(device, &Device::deviceConnected, this, &DeviceManage::onDeviceConnected);
+        connect(device, &Device::deviceDisconnected, this, &DeviceManage::onDeviceDisconnected);
 
-    if (!device->connectDevice()) {
-        delete device;
-        return false;
-    }
-    m_devices[params.serial] = device;
-    return true;
-}
-
-bool DeviceManage::disconnectDevice(const QString &serial)
-{
-    bool ret = false;
-    if (!serial.isEmpty() && m_devices.contains(serial)) {
-        auto it = m_devices.find(serial);
-        if (it->data()) {
-            delete it->data();
-            ret = true;
+        if (!device->connectDevice()) {
+            delete device;
+            return false;
         }
+        m_devices[params.serial] = device;
+        return true;
     }
-    return ret;
-}
 
-void DeviceManage::disconnectAllDevice()
-{
-    QMapIterator<QString, QPointer<IDevice>> i(m_devices);
-    while (i.hasNext()) {
-        i.next();
-        if (i.value()) {
-            delete i.value();
+    bool DeviceManage::disconnectDevice(const QString &serial)
+    {
+        bool ret = false;
+        if (!serial.isEmpty() && m_devices.contains(serial)) {
+            auto it = m_devices.find(serial);
+            IDevice *device = it->data();
+            if (device) {
+                delete device;
+                ret = true;
+            }
+            // delete 过程中可能已经通过 removeDevice 清掉，这里兼容两种路径：
+            // 既清理失效条目，也避免残留导致后续 connectDevice 被误判为“已连接”
+            if (m_devices.contains(serial)) {
+                m_devices.remove(serial);
+            }
         }
+        return ret;
     }
-}
 
-void DeviceManage::onDeviceConnected(bool success, const QString &serial, const QString &deviceName, const QSize &size)
-{
-    emit deviceConnected(success, serial, deviceName, size);
-    if (!success) {
-        removeDevice(serial);
-    }
-}
-
-void DeviceManage::onDeviceDisconnected(QString serial)
-{
-    emit deviceDisconnected(serial);
-    removeDevice(serial);
-}
-
-quint16 DeviceManage::getFreePort()
-{
-    quint16 port = m_localPortStart;
-    while (port < m_localPortStart + DM_MAX_DEVICES_NUM) {
-        bool used = false;
+    void DeviceManage::disconnectAllDevice()
+    {
         QMapIterator<QString, QPointer<IDevice>> i(m_devices);
         while (i.hasNext()) {
             i.next();
-            auto device = i.value();
-            if (device && device->isReversePort(port)) {
-                used = true;
-                break;
+            if (i.value()) {
+                delete i.value();
             }
         }
-        if (!used) {
-            return port;
+    }
+
+    void DeviceManage::onDeviceConnected(bool success, const QString &serial, const QString &deviceName, const QSize &size)
+    {
+        emit deviceConnected(success, serial, deviceName, size);
+        if (!success) {
+            removeDevice(serial);
         }
-        port++;
     }
-    return 0;
-}
 
-void DeviceManage::removeDevice(const QString &serial)
-{
-    if (!serial.isEmpty() && m_devices.contains(serial)) {
-        m_devices[serial]->deleteLater();
-        m_devices.remove(serial);
+    void DeviceManage::onDeviceDisconnected(QString serial)
+    {
+        emit deviceDisconnected(serial);
+        removeDevice(serial);
     }
-}
 
-}
+    quint16 DeviceManage::getFreePort()
+    {
+        quint16 port = m_localPortStart;
+        while (port < m_localPortStart + DM_MAX_DEVICES_NUM) {
+            bool used = false;
+            QMapIterator<QString, QPointer<IDevice>> i(m_devices);
+            while (i.hasNext()) {
+                i.next();
+                auto device = i.value();
+                if (device && device->isReversePort(port)) {
+                    used = true;
+                    break;
+                }
+            }
+            if (!used) {
+                return port;
+            }
+            port++;
+        }
+        return 0;
+    }
+
+    void DeviceManage::removeDevice(const QString &serial)
+    {
+        if (!serial.isEmpty() && m_devices.contains(serial)) {
+            m_devices[serial]->deleteLater();
+            m_devices.remove(serial);
+        }
+    }
+
+} // namespace qsc

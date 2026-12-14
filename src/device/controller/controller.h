@@ -25,6 +25,10 @@ public:
     void updateScript(const QString &gameScript = "");
     bool isCurrentCustomKeymap() const;
 
+    // 设备物理分辨率(长边×短边)，连接设备时由 Device 注入，
+    // 用于解耦鼠标灵敏度与视频编码分辨率(max_size)
+    void setDeviceSize(const QSize &size);
+
     void postGoBack();
     void postGoHome();
     void postGoMenu();
@@ -68,6 +72,7 @@ private:
 private:
     QPointer<Receiver> m_receiver;
     QPointer<InputConvertBase> m_inputConvert;
+    QSize m_deviceSize;   // 设备物理分辨率(长边×短边)，探测后缓存
     std::function<qint64(const QByteArray&)> m_sendData = Q_NULLPTR;
 
 };

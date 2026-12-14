@@ -85,6 +85,8 @@ namespace qsc
     private:
         void initSignals();
         bool saveFrame(int width, int height, uint8_t *dataRGB32);
+        // 连接设备后取一次物理分辨率(wm size)，注入控制器用于解耦鼠标灵敏度
+        void detectDevicePhysicalSize();
 
     private:
         // server relevant

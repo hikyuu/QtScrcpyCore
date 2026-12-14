@@ -31,6 +31,13 @@ public:
         return false;
     }
 
+    // 设备物理分辨率(长边×短边)：连接设备时由 Device 注入，
+    // 用于让鼠标移动灵敏度与视频编码分辨率(max_size)解耦
+    virtual void setMouseMoveRefSize(const QSize &size)
+    {
+        Q_UNUSED(size);
+    }
+
 signals:
     void grabCursor(bool grab);
 

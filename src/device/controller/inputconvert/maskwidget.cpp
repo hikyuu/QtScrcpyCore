@@ -8,6 +8,39 @@
 #include "keymap.h"
 #include "maskwidget.h"
 
+namespace {
+
+QString mouseButtonText(int button)
+{
+    switch (button) {
+    case Qt::LeftButton:
+        return QStringLiteral("左键");
+    case Qt::RightButton:
+        return QStringLiteral("右键");
+    case Qt::MiddleButton:
+        return QStringLiteral("中键");
+    case Qt::BackButton:
+        return QStringLiteral("侧键4");
+    case Qt::ForwardButton:
+        return QStringLiteral("侧键5");
+    default:
+        return QStringLiteral("鼠标键%1").arg(button);
+    }
+}
+
+QString keyNodeText(const KeyMap::KeyNode &node)
+{
+    if (node.type == KeyMap::AT_KEY) {
+        return QKeySequence(node.key).toString();
+    }
+    if (node.type == KeyMap::AT_MOUSE) {
+        return mouseButtonText(node.key);
+    }
+    return QString();
+}
+
+} // namespace
+
 MaskWidget::MaskWidget(QWidget *parent, const QPointer<KeyMap> &keyMap) : QWidget(parent)
 {
     m_keyMap = keyMap;
@@ -53,5 +86,72 @@ void MaskWidget::paintEvent(QPaintEvent* event) {
         QRect rect(x - radius, y - radius, 2 * radius, 2 * radius);
         int flags = Qt::AlignCenter | Qt::TextWordWrap;  // 居中+自动换行
         painter.drawText(rect, flags, QKeySequence(item.data.click.keyNode.key).toString());
+    }
+
+    // 绘制方向盘（KMT_STEER_WHEEL）
+    QList<KeyMap::KeyMapNode> steerList = m_keyMap->getKeyMapNodeByType(KeyMap::KeyMapType::KMT_STEER_WHEEL);
+    const int screenMax = qMax(width(), height());
+    for (const auto &item : steerList) {
+        const auto &steer = item.data.steerWheel;
+        const int x = qRound(steer.centerPos.x() * width());
+        const int y = qRound(steer.centerPos.y() * height());
+        const double maxOffset = qMax(qMax(steer.left.extendOffset, steer.right.extendOffset),
+                                      qMax(steer.up.extendOffset, steer.down.extendOffset));
+        const int radius = qRound(qBound(0.03, maxOffset, 0.2) * screenMax);
+
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QBrush(QColor(0, 0, 0, 100)));
+        painter.drawEllipse(QPointF(x, y), radius, radius);
+
+        QPen steerPen(QColor(61, 220, 132, 255));
+        steerPen.setWidth(3);
+        painter.setPen(steerPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(QPointF(x, y), radius, radius);
+
+        // 四个方向按键标签
+        const int labelRadius = qRound(radius * 0.72);
+        const QRect upRect(x - radius / 2, y - labelRadius - radius / 3, radius, radius * 2 / 3);
+        const QRect downRect(x - radius / 2, y + labelRadius - radius / 3, radius, radius * 2 / 3);
+        const QRect leftRect(x - labelRadius - radius / 3, y - radius / 3, radius * 2 / 3, radius * 2 / 3);
+        const QRect rightRect(x + labelRadius - radius / 3, y - radius / 3, radius * 2 / 3, radius * 2 / 3);
+        const int flags = Qt::AlignCenter | Qt::TextWordWrap;
+        painter.drawText(upRect, flags, keyNodeText(steer.up));
+        painter.drawText(downRect, flags, keyNodeText(steer.down));
+        painter.drawText(leftRect, flags, keyNodeText(steer.left));
+        painter.drawText(rightRect, flags, keyNodeText(steer.right));
+    }
+
+    // 绘制 MOBA 轮盘（KMT_MOBA_WHEEL）
+    QList<KeyMap::KeyMapNode> mobaList = m_keyMap->getKeyMapNodeByType(KeyMap::KeyMapType::KMT_MOBA_WHEEL);
+    for (const auto &item : mobaList) {
+        const auto &moba = item.data.mobaWheel;
+        const int x = qRound(moba.wheelPos.x() * width());
+        const int y = qRound(moba.wheelPos.y() * height());
+        const int radius = qRound(0.07 * qMin(width(), height()));
+
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QBrush(QColor(0, 0, 0, 100)));
+        painter.drawEllipse(QPointF(x, y), radius, radius);
+
+        QPen mobaPen(QColor(80, 180, 255, 255));
+        mobaPen.setWidth(3);
+        painter.setPen(mobaPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(QPointF(x, y), radius, radius);
+
+        // 中心点
+        painter.setBrush(QBrush(QColor(80, 180, 255, 255)));
+        painter.setPen(Qt::NoPen);
+        painter.drawEllipse(QPointF(x, y), 4, 4);
+
+        QString label = keyNodeText(moba.keyNode);
+        if (moba.releaseKey.type != KeyMap::AT_INVALID) {
+            label += QStringLiteral("\n弹起:") + keyNodeText(moba.releaseKey);
+        }
+        QRect textRect(x - radius, y - radius, 2 * radius, 2 * radius);
+        const int flags = Qt::AlignCenter | Qt::TextWordWrap;
+        painter.setPen(QPen(QColor(255, 255, 255, 230)));
+        painter.drawText(textRect, flags, label);
     }
 }
