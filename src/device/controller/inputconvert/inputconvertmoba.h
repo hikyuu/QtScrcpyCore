@@ -25,7 +25,6 @@ public:
     void onStopMobaWheelTimer();
 
     bool processMobaWheelKey(const QKeyEvent *from);
-    void onMobaToggleKeyboardDirection();
     void resetToggleState();
 
     // KMT_MOBA_ATTACK：普通攻击本体（循环点击）与按住时的鼠标方位映射

@@ -720,10 +720,15 @@ void KeyMap::makeReverseMap()
             m.insert(node.data.mobaWheel.keyNode.key, &node);
             QMultiHash<int, KeyMapNode *> &mc = node.data.mobaWheel.cancelSkill.type == AT_KEY ? m_rmapKey : m_rmapMouse;
             m.insert(node.data.mobaWheel.cancelSkill.key, &node);
-            if (node.data.mobaWheel.mouseMode == MobaWheelMouseMode::Toggle
-                && node.data.mobaWheel.releaseKey.type != AT_INVALID) {
-                QMultiHash<int, KeyMapNode *> &mr = node.data.mobaWheel.releaseKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-                mr.insert(node.data.mobaWheel.releaseKey.key, &node);
+            if (node.data.mobaWheel.mouseMode == MobaWheelMouseMode::Toggle) {
+                if (node.data.mobaWheel.releaseKey.type != AT_INVALID) {
+                    QMultiHash<int, KeyMapNode *> &mr = node.data.mobaWheel.releaseKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
+                    mr.insert(node.data.mobaWheel.releaseKey.key, &node);
+                }
+                if (node.data.mobaWheel.latchKey.type != AT_INVALID) {
+                    QMultiHash<int, KeyMapNode *> &ml = node.data.mobaWheel.latchKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
+                    ml.insert(node.data.mobaWheel.latchKey.key, &node);
+                }
             }
         } break;
         case KMT_MOBA_SKILL: {
@@ -923,8 +928,9 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
         qWarning() << "json error: KMT_MOBA_WHEEL keyMapNodes node format error";
         return;
     }
+    const bool hasKey = checkItemString(node, "key");
     QPair<ActionType, int> key = { AT_MOUSE, static_cast<int>(Qt::RightButton) };
-    if (checkItemString(node, "key")) {
+    if (hasKey) {
         key = getItemKey(node, "key");
         if (key.first == AT_INVALID) {
             qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
@@ -959,6 +965,11 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
             qWarning() << "json error: KMT_MOBA_WHEEL invalid mouseControlMode:" << mode << ", fallback to hold";
         }
     }
+    // toggle 模式下指针映射点击键缺省为 Key_A，锁存键缺省为 RightButton
+    if (keyMapNode.data.mobaWheel.mouseMode == MobaWheelMouseMode::Toggle && !hasKey) {
+        keyMapNode.data.mobaWheel.keyNode.type = AT_KEY;
+        keyMapNode.data.mobaWheel.keyNode.key = Qt::Key_A;
+    }
 
     if (checkItemString(node, "releaseKey")) {
         QPair<ActionType, int> releaseKey = getItemKey(node, "releaseKey");
@@ -967,6 +978,19 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
         } else {
             keyMapNode.data.mobaWheel.releaseKey.type = releaseKey.first;
             keyMapNode.data.mobaWheel.releaseKey.key = releaseKey.second;
+        }
+    }
+
+    keyMapNode.data.mobaWheel.latchKey.type = AT_MOUSE;
+    keyMapNode.data.mobaWheel.latchKey.key = Qt::RightButton;
+    if (checkItemString(node, "latchKey")) {
+        QPair<ActionType, int> latchKey = getItemKey(node, "latchKey");
+        if (latchKey.first == AT_INVALID) {
+            qWarning() << "json error: KMT_MOBA_WHEEL invalid latchKey:" << node.value("latchKey").toString()
+                       << ", fallback to RightButton";
+        } else {
+            keyMapNode.data.mobaWheel.latchKey.type = latchKey.first;
+            keyMapNode.data.mobaWheel.latchKey.key = latchKey.second;
         }
     }
 

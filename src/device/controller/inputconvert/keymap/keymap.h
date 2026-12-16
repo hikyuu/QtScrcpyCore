@@ -165,6 +165,7 @@ public:
                 KeyNode keyNode;
                 KeyNode cancelSkill;
                 KeyNode releaseKey;
+                KeyNode latchKey;
                 QPointF centerPos = { 0.0, 0.0 };
                 QPointF wheelPos = { 0.2, 0.75 };
                 double speedRatio = 3.0;

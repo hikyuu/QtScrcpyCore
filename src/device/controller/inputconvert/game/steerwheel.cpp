@@ -29,41 +29,9 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
     const bool toggleMode = m_ctrlSteerWheel.mobaWheel.toggleMode;
     const bool isDirectionKey = key == node.data.steerWheel.up.key || key == node.data.steerWheel.right.key
                                 || key == node.data.steerWheel.down.key || key == node.data.steerWheel.left.key;
+    // toggleMode 下只通过鼠标映射控制移动，禁用 WASD 等方向键方向盘（按下/松开均忽略）
     if (toggleMode && isDirectionKey) {
-        if (!keyPress) {
-            // Toggle mode ignores keyboard direction key release completely.
-            return;
-        }
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        const int combineDelayMs = m_keyMap.getMobaWheelMap().data.mobaWheel.directionCombineDelayMs;
-        bool hasLatchedDirection = m_ctrlSteerWheel.pressedUp || m_ctrlSteerWheel.pressedRight
-                                   || m_ctrlSteerWheel.pressedDown || m_ctrlSteerWheel.pressedLeft;
-        const qint64 elapsed = now - m_ctrlSteerWheel.lastDirectionKeyTime;
-        const bool combine = combineDelayMs > 0 && hasLatchedDirection && m_ctrlSteerWheel.lastDirectionKeyTime > 0
-                             && elapsed >= 0 && elapsed <= combineDelayMs;
-        if (!combine) {
-            // After the combine window, a new direction key replaces the latched direction.
-            m_ctrlSteerWheel.pressedUp = false;
-            m_ctrlSteerWheel.pressedRight = false;
-            m_ctrlSteerWheel.pressedDown = false;
-            m_ctrlSteerWheel.pressedLeft = false;
-        } else if (key == node.data.steerWheel.up.key) {
-            m_ctrlSteerWheel.pressedUp = true;
-            m_ctrlSteerWheel.pressedDown = false;
-        } else if (key == node.data.steerWheel.down.key) {
-            m_ctrlSteerWheel.pressedDown = true;
-            m_ctrlSteerWheel.pressedUp = false;
-        } else if (key == node.data.steerWheel.left.key) {
-            m_ctrlSteerWheel.pressedLeft = true;
-            m_ctrlSteerWheel.pressedRight = false;
-        } else if (key == node.data.steerWheel.right.key) {
-            m_ctrlSteerWheel.pressedRight = true;
-            m_ctrlSteerWheel.pressedLeft = false;
-        }
-        m_ctrlSteerWheel.lastDirectionKeyTime = now;
-        if (m_moba) {
-            m_moba->onMobaToggleKeyboardDirection();
-        }
+        return;
     }
     if (key == node.data.steerWheel.up.key) {
         m_ctrlSteerWheel.pressedUp = keyPress;

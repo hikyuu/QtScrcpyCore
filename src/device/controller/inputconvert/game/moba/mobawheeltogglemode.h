@@ -4,12 +4,14 @@
 class InputConvertGame;
 class QMouseEvent;
 class QKeyEvent;
+class QPointF;
 
 // MOBA wheel "toggle" mouse control mode:
-// - click main mouse button: take over wheel if not pressed, otherwise toggle mouse direction mapping
+// - keyNode (default Key_A in toggle mode): click/judged on press idempotently activates wheel
+//   and enters pointer-mapped direction without toggling mapping off on repeated presses
 // - mouse button release: ignored
-// - keyboard direction key press: stop mouse mapping and smoothly hand over to keyboard direction
-// - keyboard direction key release: ignored
+// - WASD/keyboard direction keys: disabled in toggle mode (ignored by processSteerWheel)
+// - latchKey (default RightButton in toggle mode): latch/unlatch current wheel direction while wheeling
 // - releaseKey: release wheel immediately (up touch at current position) and reset state
 class MobaWheelToggleMode
 {
@@ -22,14 +24,17 @@ public:
     void onMouseMoveInternal();
     bool onKeyEvent(const QKeyEvent *from);
 
-    void onKeyboardDirectionPressed();
     void releaseImmediately();
     void resetState();
 
 private:
     void clearDelayQueue();
+    void activatePointerMapping(const QPointF &localPos, int touchKey);
+    void applyMappedDirection();
+    void toggleDirectionLatch();
 
     InputConvertGame *m_game = nullptr;
+    bool m_directionLatched = false;
 };
 
 #endif // MOBAWHEELTOGGLEMODE_H

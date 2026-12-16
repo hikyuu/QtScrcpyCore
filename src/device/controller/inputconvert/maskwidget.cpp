@@ -149,6 +149,9 @@ void MaskWidget::paintEvent(QPaintEvent* event) {
         if (moba.releaseKey.type != KeyMap::AT_INVALID) {
             label += QStringLiteral("\n弹起:") + keyNodeText(moba.releaseKey);
         }
+        if (moba.latchKey.type != KeyMap::AT_INVALID) {
+            label += QStringLiteral("\n锁存:") + keyNodeText(moba.latchKey);
+        }
         QRect textRect(x - radius, y - radius, 2 * radius, 2 * radius);
         const int flags = Qt::AlignCenter | Qt::TextWordWrap;
         painter.setPen(QPen(QColor(255, 255, 255, 230)));

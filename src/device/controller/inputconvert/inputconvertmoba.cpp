@@ -303,13 +303,6 @@ bool InputConvertMoba::processMobaWheelKey(const QKeyEvent *from)
     return false;
 }
 
-void InputConvertMoba::onMobaToggleKeyboardDirection()
-{
-    if (m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
-        m_toggle->onKeyboardDirectionPressed();
-    }
-}
-
 void InputConvertMoba::resetToggleState()
 {
     if (m_toggle) {
