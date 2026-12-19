@@ -10,7 +10,12 @@ InputConvertBase::~InputConvertBase() {}
 
 void InputConvertBase::sendControlMsg(ControlMsg *msg)
 {
-    if (msg && m_controller) {
+    if (!msg) {
+        return;
+    }
+    if (m_controller) {
         m_controller->postControlMsg(msg);
+    } else {
+        delete msg;
     }
 }

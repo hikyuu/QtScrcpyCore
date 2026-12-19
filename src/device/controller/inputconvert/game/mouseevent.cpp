@@ -18,7 +18,7 @@ void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
         return;
     }
 
-    mouseMoveStartTouch(*new QPointF);
+    mouseMoveStartTouch(QPointF());
 
     const QPointF speedRatio = m_currentSpeedRatio;
 
@@ -64,7 +64,7 @@ void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
 
         mouseMove(currentConvertPos);
         mouseMoveStopTouch(true);
-        mouseMoveStartTouch(*new QPointF);
+        mouseMoveStartTouch(QPointF());
         m_ctrlMouseMove.waitClick = false;
         startMouseMoveTimer();
         loopTimer->start();
@@ -86,7 +86,7 @@ bool InputConvertGame::processMouseMove(const QMouseEvent *from)
 #if defined(Q_OS_WIN32)
     return true;
 #endif
-    mouseMoveStartTouch(*new QPointF);
+    mouseMoveStartTouch(QPointF());
 
     startMouseMoveTimer();
 
@@ -153,7 +153,7 @@ bool InputConvertGame::processMouseMove(const QMouseEvent *from)
         }
         mouseMove(currentConvertPos);
         mouseMoveStopTouch(true);
-        mouseMoveStartTouch(*new QPointF);
+        mouseMoveStartTouch(QPointF());
         m_ctrlMouseMove.leftBoundary = generateDouble(0.25, 0.4);
         m_ctrlMouseMove.maxBoundary = generateDouble(0.8, 0.95);
         m_ctrlMouseMove.topBoundary = generateDouble(0.05, 0.2);

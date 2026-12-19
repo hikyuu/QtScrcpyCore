@@ -43,6 +43,7 @@ QSet<int> m_burstClickKeySet;
 // 连点循环代际号：同一按键重启目标时递增，旧 QTimer::singleShot 回调据此自动失效
 QMap<int, quint64> m_burstClickToken;
 quint64 m_burstClickSerial = 0;
+quint64 m_interactionEpoch = 0;
 QPointF m_currentSpeedRatio;
 //    QPoint lastAbsolutePos;
 // steer wheel

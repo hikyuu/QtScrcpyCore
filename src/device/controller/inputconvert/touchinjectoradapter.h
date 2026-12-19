@@ -16,7 +16,8 @@ public:
     struct TouchHandle {
         int key = 0;
         int id = -1;
-        bool valid() const { return id >= 0; }
+        quint64 generation = 0;
+        bool valid() const { return id >= 0 && generation != 0; }
     };
 
     explicit TouchInjectorAdapter(TouchManager *touchManager, QObject *parent = nullptr);
@@ -24,11 +25,14 @@ public:
     TouchHandle begin(int key, const QPointF &pos);
     void move(const TouchHandle &h, const QPointF &pos);
     void end(const TouchHandle &h, const QPointF &pos);
+    bool isActive(const TouchHandle &h) const;
 
     // Key-based helpers (mirror current call-sites patterns).
     int idForKey(int key) const;
     int attachIdForKey(int key);
     void endByKey(int key, const QPointF &pos);
+    TouchHandle handleForKey(int key) const;
+    TouchHandle handleForId(int id) const;
 
     // Best-effort stop.
     void detachByKey(int key);

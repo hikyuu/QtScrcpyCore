@@ -19,7 +19,7 @@ AVPacket *Recorder::packetNew(const AVPacket *packet)
     }
 
     if (av_packet_ref(rec, packet)) {
-        delete rec;
+        av_packet_free(&rec);
         return Q_NULLPTR;
     }
     return rec;
@@ -266,6 +266,7 @@ void Recorder::run()
                         qWarning("Could not record last packet");
                     }
                     packetDelete(last);
+                    m_previous = Q_NULLPTR;
                 }
                 break;
             }
@@ -304,6 +305,10 @@ void Recorder::run()
             m_failed = true;
             // discard pending packets
             queueClear();
+            if (m_previous) {
+                packetDelete(m_previous);
+                m_previous = Q_NULLPTR;
+            }
             break;
         }
     }

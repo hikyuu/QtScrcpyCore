@@ -10,15 +10,19 @@
 ControlMsg::ControlMsg(ControlMsgType controlMsgType) : QScrcpyEvent(Control)
 {
     m_data.type = controlMsgType;
+    // 匿名 union 中多个成员带默认初始化器，这里显式初始化两个指针成员，
+    // 避免 setClipboard.text 在未调用 setter 时保持未初始化值。
+    m_data.injectText.text = Q_NULLPTR;
+    m_data.setClipboard.text = Q_NULLPTR;
 }
 
 ControlMsg::~ControlMsg()
 {
     if (CMT_SET_CLIPBOARD == m_data.type && Q_NULLPTR != m_data.setClipboard.text) {
-        delete m_data.setClipboard.text;
+        delete [] m_data.setClipboard.text;
         m_data.setClipboard.text = Q_NULLPTR;
     } else if (CMT_INJECT_TEXT == m_data.type && Q_NULLPTR != m_data.injectText.text) {
-        delete m_data.injectText.text;
+        delete [] m_data.injectText.text;
         m_data.injectText.text = Q_NULLPTR;
     }
 }
@@ -37,6 +41,10 @@ void ControlMsg::setInjectTextMsgData(QString &text)
     if (CONTROL_MSG_INJECT_TEXT_MAX_LENGTH < text.length()) {
         // injecting a text takes time, so limit the text length
         text = text.left(CONTROL_MSG_INJECT_TEXT_MAX_LENGTH);
+    }
+    if (Q_NULLPTR != m_data.injectText.text) {
+        delete [] m_data.injectText.text;
+        m_data.injectText.text = Q_NULLPTR;
     }
     QByteArray tmp = text.toUtf8();
     m_data.injectText.text = new char[tmp.length() + 1];
@@ -75,11 +83,12 @@ void ControlMsg::setGetClipboardMsgData(ControlMsg::GetClipboardCopyKey copyKey)
 
 void ControlMsg::setSetClipboardMsgData(QString &text, bool paste)
 {
-    if (text.isEmpty()) {
-        return;
-    }
     if (CONTROL_MSG_CLIPBOARD_TEXT_MAX_LENGTH < text.length()) {
         text = text.left(CONTROL_MSG_CLIPBOARD_TEXT_MAX_LENGTH);
+    }
+    if (Q_NULLPTR != m_data.setClipboard.text) {
+        delete [] m_data.setClipboard.text;
+        m_data.setClipboard.text = Q_NULLPTR;
     }
 
     QByteArray tmp = text.toUtf8();
@@ -144,10 +153,14 @@ QByteArray ControlMsg::serializeData()
         BufferUtil::write32(buffer, m_data.injectKeycode.repeat);
         BufferUtil::write32(buffer, m_data.injectKeycode.metastate);
         break;
-    case CMT_INJECT_TEXT:
-        BufferUtil::write32(buffer, static_cast<quint32>(strlen(m_data.injectText.text)));
-        buffer.write(m_data.injectText.text, strlen(m_data.injectText.text));
+    case CMT_INJECT_TEXT: {
+        const quint32 textLen = m_data.injectText.text ? static_cast<quint32>(strlen(m_data.injectText.text)) : 0;
+        BufferUtil::write32(buffer, textLen);
+        if (textLen > 0) {
+            buffer.write(m_data.injectText.text, textLen);
+        }
         break;
+    }
     case CMT_INJECT_TOUCH: {
         buffer.putChar(m_data.injectTouch.action);
         BufferUtil::write64(buffer, m_data.injectTouch.id);
@@ -169,12 +182,16 @@ QByteArray ControlMsg::serializeData()
     case CMT_GET_CLIPBOARD:
         buffer.putChar(m_data.getClipboard.copyKey);
         break;
-    case CMT_SET_CLIPBOARD:
+    case CMT_SET_CLIPBOARD: {
         BufferUtil::write64(buffer, m_data.setClipboard.sequence);
         buffer.putChar(!!m_data.setClipboard.paste);
-        BufferUtil::write32(buffer, static_cast<quint32>(strlen(m_data.setClipboard.text)));
-        buffer.write(m_data.setClipboard.text, strlen(m_data.setClipboard.text));
+        const quint32 textLen = m_data.setClipboard.text ? static_cast<quint32>(strlen(m_data.setClipboard.text)) : 0;
+        BufferUtil::write32(buffer, textLen);
+        if (textLen > 0) {
+            buffer.write(m_data.setClipboard.text, textLen);
+        }
         break;
+    }
     case CMT_SET_SCREEN_POWER_MODE:
         buffer.putChar(m_data.setScreenPowerMode.mode);
         break;

@@ -74,7 +74,7 @@ bool Server::enableTunnelReverse()
 
 bool Server::disableTunnelReverse()
 {
-    qsc::AdbProcess *adb = new qsc::AdbProcess();
+    qsc::AdbProcess *adb = new qsc::AdbProcess(this);
     if (!adb) {
         return false;
     }
@@ -97,7 +97,7 @@ bool Server::enableTunnelForward()
 }
 bool Server::disableTunnelForward()
 {
-    qsc::AdbProcess *adb = new qsc::AdbProcess();
+    qsc::AdbProcess *adb = new qsc::AdbProcess(this);
     if (!adb) {
         return false;
     }
@@ -273,15 +273,13 @@ QTcpSocket *Server::getControlSocket()
 
 void Server::stop()
 {
-    if (m_tunnelForward) {
-        stopConnectTimeoutTimer();
-    } else {
-        stopAcceptTimeoutTimer();
-    }
+    stopAcceptTimeoutTimer();
+    stopConnectTimeoutTimer();
 
     if (m_controlSocket) {
         m_controlSocket->close();
         m_controlSocket->deleteLater();
+        m_controlSocket = Q_NULLPTR;
     }
     // ignore failure
     m_serverProcess.kill();

@@ -159,6 +159,9 @@ private:
 
     void dragStop();
 
+    QTimer *ensureDragDelayTimer();
+    void clearDragDelayTimer();
+
     KeyMap::KeyMapNode getNode(const QKeyEvent *from);
 
     bool checkBoundary(const QPointF &currentConvertPos) const;

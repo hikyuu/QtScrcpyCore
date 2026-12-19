@@ -1,13 +1,22 @@
 #include "mouse.h"
 #include "adbprocess.h"
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QDataStream>
+#include <QIODevice>
 #include <QTcpSocket>
 
 /* ------------------------------ MouseWorker ------------------------------ */
-// 所有 socket 操作都在 worker 线程执行，UI 线程只负责算坐标 + 投递
+// 所有 socket 操作都在 worker 线程执行，UI 线程只负责更新“最新位置邮箱”
 
-MouseWorker::MouseWorker(QObject *parent) : QObject(parent) {}
+namespace {
+// 二进制帧：小端 float x(4) + float y(4) + uint32 flags(4) = 12 字节
+// flags bit0 为 gameMap，与 Android 端 MouseAccessibilityService 对应
+const int kCursorPacketSize = 12;
+} // namespace
+
+MouseWorker::MouseWorker(std::shared_ptr<MouseMailbox> mailbox, QObject *parent)
+    : QObject(parent), m_mailbox(std::move(mailbox))
+{
+}
 
 MouseWorker::~MouseWorker()
 {
@@ -29,7 +38,30 @@ void MouseWorker::connectToServer()
     // 在 worker 线程里等待，不会卡住 UI
     if (m_socket->waitForConnected()) {
         qDebug() << "forward success";
-        m_socket->write("Hello, server!\n");
+    }
+}
+
+void MouseWorker::flushLatest()
+{
+    for (;;) {
+        double x = 0.5;
+        double y = 0.5;
+        bool gameMap = false;
+        {
+            QMutexLocker locker(&m_mailbox->mutex);
+            if (!m_mailbox->hasPending) {
+                m_mailbox->flushScheduled = false;
+                return;
+            }
+            x = m_mailbox->x;
+            y = m_mailbox->y;
+            gameMap = m_mailbox->gameMap;
+            m_mailbox->hasPending = false;
+        }
+
+        sendPos(x, y, gameMap);
+
+        // 发送期间若又收到新坐标，立即用最新值进入下一轮；不等待定时器、不排队
     }
 }
 
@@ -39,13 +71,13 @@ void MouseWorker::sendPos(double x, double y, bool gameMap)
         return;
     }
 
-    const QJsonObject json = {
-        { "x", x },
-        { "y", y },
-        { "gameMap", gameMap },
-    };
-    QByteArray data = QJsonDocument(json).toJson(QJsonDocument::Compact);
-    data.push_back('\n');
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    stream << static_cast<float>(x) << static_cast<float>(y)
+           << static_cast<quint32>(gameMap ? 1u : 0u);
+    Q_ASSERT(data.size() == kCursorPacketSize);
     // 向服务端发送
     m_socket->write(data);
 }
@@ -66,17 +98,14 @@ void MouseWorker::closeSocket()
 Mouse::Mouse(QObject *parent, qsc::DeviceParams params) : QObject(parent)
 {
     m_serial = params.serial;
-    // QElapsedTimer 默认构造是 invalid 状态(t1 = 0x8000000000000000)，
-    // 不 start() 直接 elapsed() 会因 64 位溢出环绕，返回"系统开机毫秒数"的截断值,
-    // 开机时长 mod 2^32 落在 [2^31, 2^32) 时该值为负，导致 time < 7 恒成立、永远不发数据。
-    elapsedTimer.start();
+    m_mailbox = std::make_shared<MouseMailbox>();
 
     // socket 统一交给 worker 线程处理
-    m_worker = new MouseWorker();
+    m_worker = new MouseWorker(m_mailbox);
     m_worker->moveToThread(&m_workerThread);
     connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(this, &Mouse::requestConnect, m_worker, &MouseWorker::connectToServer);
-    connect(this, &Mouse::requestSendPos, m_worker, &MouseWorker::sendPos);
+    connect(this, &Mouse::requestFlush, m_worker, &MouseWorker::flushLatest);
     connect(this, &Mouse::requestClose, m_worker, &MouseWorker::closeSocket);
     m_workerThread.start();
 
@@ -106,7 +135,7 @@ void Mouse::onAdbProcessResult(qsc::AdbProcess::ADB_EXEC_RESULT processResult)
     }
     if (processResult == qsc::AdbProcess::AER_SUCCESS_EXEC) {
         qDebug() << "adb result" << processResult;
-        // 由 worker 线程去建连并发 Hello
+        // 由 worker 线程去建连
         emit requestConnect();
         disableTunnelForward();
     }
@@ -114,7 +143,7 @@ void Mouse::onAdbProcessResult(qsc::AdbProcess::ADB_EXEC_RESULT processResult)
 
 bool Mouse::disableTunnelForward()
 {
-    qsc::AdbProcess *adb = new qsc::AdbProcess();
+    qsc::AdbProcess *adb = new qsc::AdbProcess(this);
     if (!adb) {
         return false;
     }
@@ -127,19 +156,30 @@ bool Mouse::disableTunnelForward()
     return true;
 }
 
+void Mouse::enqueuePos(double nx, double ny, bool gameMap)
+{
+    bool needFlush = false;
+    {
+        QMutexLocker locker(&m_mailbox->mutex);
+        m_mailbox->x = nx;
+        m_mailbox->y = ny;
+        m_mailbox->gameMap = gameMap;
+        m_mailbox->hasPending = true;
+        if (!m_mailbox->flushScheduled) {
+            m_mailbox->flushScheduled = true;
+            needFlush = true;
+        }
+    }
+    if (needFlush) {
+        emit requestFlush();
+    }
+}
+
 void Mouse::onMouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize)
 {
     if (m_hideMouseCursor) {
         return;
     }
-
-    const qint64 time = elapsedTimer.elapsed();
-
-    if (time < 7) {
-        return;
-    }
-
-    elapsedTimer.restart();
 
     if (m_showSize != showSize) {
         m_frameSize = frameSize;
@@ -151,8 +191,8 @@ void Mouse::onMouseEvent(const QMouseEvent *from, const QSize &frameSize, const 
     const double nx = qBound(0.0, from->localPos().x() / showSize.width(), 1.0);
     const double ny = qBound(0.0, from->localPos().y() / showSize.height(), 1.0);
 
-    // 投递给 worker 发送；worker 内部会自行判断 socket 是否已连接
-    emit requestSendPos(nx, ny, m_hideMouseCursor);
+    // 只更新最新值并唤醒 worker；worker 未处理完前到达的事件会被合并，不会排队落后
+    enqueuePos(nx, ny, m_hideMouseCursor);
 }
 
 void Mouse::onHideMouseCursor(const bool hide)
@@ -161,6 +201,6 @@ void Mouse::onHideMouseCursor(const bool hide)
     const QWidget *activeWindow = QApplication::activeWindow();
     if (activeWindow) {
         // 归一化中心点，不再依赖帧尺寸(此前 m_frameSize 未初始化时会发出 0,0)
-        emit requestSendPos(0.5, 0.5, m_hideMouseCursor);
+        enqueuePos(0.5, 0.5, m_hideMouseCursor);
     }
 }

@@ -2,6 +2,8 @@
 #define INPUTCONVERT_H
 
 #include "inputconvertbase.h"
+#include <QPointF>
+#include <QSize>
 
 class InputConvertNormal : public InputConvertBase
 {
@@ -22,6 +24,11 @@ private:
     AndroidMotioneventButtons convertMouseButton(Qt::MouseButton button);
     AndroidKeycode convertKeyCode(int key, Qt::KeyboardModifiers modifiers);
     AndroidMetastate convertMetastate(Qt::KeyboardModifiers modifiers);
+    void sendTouchUpIfDown();
+
+    bool m_touchDown = false;
+    QPointF m_lastTouchPos;
+    QSize m_lastFrameSize;
 };
 
 #endif // INPUTCONVERT_H

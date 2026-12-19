@@ -6,7 +6,10 @@
 
 InputConvertNormal::InputConvertNormal(Controller *controller) : InputConvertBase(controller) {}
 
-InputConvertNormal::~InputConvertNormal() {}
+InputConvertNormal::~InputConvertNormal()
+{
+    sendTouchUpIfDown();
+}
 
 void InputConvertNormal::mouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize)
 {
@@ -40,6 +43,23 @@ void InputConvertNormal::mouseEvent(const QMouseEvent *from, const QSize &frameS
     pos.setX(pos.x() * frameSize.width() / showSize.width());
     pos.setY(pos.y() * frameSize.height() / showSize.height());
 
+    if (action == AMOTION_EVENT_ACTION_DOWN) {
+        // 同一个 pointer 未弹起又收到按下时先补发 UP，保证配对
+        sendTouchUpIfDown();
+        m_touchDown = true;
+    } else if (action == AMOTION_EVENT_ACTION_MOVE) {
+        if (!m_touchDown) {
+            return;
+        }
+    } else if (action == AMOTION_EVENT_ACTION_UP) {
+        if (!m_touchDown) {
+            return;
+        }
+        m_touchDown = false;
+    }
+    m_lastTouchPos = pos;
+    m_lastFrameSize = frameSize;
+
     // set data
     ControlMsg *controlMsg = new ControlMsg(ControlMsg::CMT_INJECT_TOUCH);
     if (!controlMsg) {
@@ -55,13 +75,41 @@ void InputConvertNormal::mouseEvent(const QMouseEvent *from, const QSize &frameS
     sendControlMsg(controlMsg);
 }
 
+void InputConvertNormal::sendTouchUpIfDown()
+{
+    if (!m_touchDown) {
+        return;
+    }
+    m_touchDown = false;
+    ControlMsg *controlMsg = new ControlMsg(ControlMsg::CMT_INJECT_TOUCH);
+    if (!controlMsg) {
+        return;
+    }
+    controlMsg->setInjectTouchMsgData(
+        static_cast<quint64>(POINTER_ID_GENERIC_FINGER),
+        AMOTION_EVENT_ACTION_UP,
+        static_cast<AndroidMotioneventButtons>(0),
+        static_cast<AndroidMotioneventButtons>(0),
+        QRect(m_lastTouchPos.toPoint(), m_lastFrameSize),
+        0.0f);
+    sendControlMsg(controlMsg);
+}
+
 void InputConvertNormal::rawMouseEvent(int dx, int dy, DWORD buttons) {}
 
-void InputConvertNormal::activated(bool isActive) {}
+void InputConvertNormal::activated(bool isActive)
+{
+    if (!isActive) {
+        sendTouchUpIfDown();
+    }
+}
 
 void InputConvertNormal::keyboard(void *pVoid) {}
 
-void InputConvertNormal::prepareToDelete() {}
+void InputConvertNormal::prepareToDelete()
+{
+    sendTouchUpIfDown();
+}
 
 void InputConvertNormal::wheelEvent(const QWheelEvent *from, const QSize &frameSize, const QSize &showSize)
 {

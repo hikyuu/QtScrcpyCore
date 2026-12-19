@@ -115,7 +115,7 @@ void Device::screenshot()
 
 void Device::showTouch(bool show)
 {
-    AdbProcess *adb = new qsc::AdbProcess();
+    AdbProcess *adb = new qsc::AdbProcess(this);
     if (!adb) {
         return;
     }
@@ -149,7 +149,7 @@ static QSize parseWmSizeLine(const QString &line)
 
 void Device::detectDevicePhysicalSize()
 {
-    auto *adb = new qsc::AdbProcess();
+    auto *adb = new qsc::AdbProcess(this);
     connect(adb, &qsc::AdbProcess::adbProcessResult, this, [this, adb](qsc::AdbProcess::ADB_EXEC_RESULT processResult) {
         if (qsc::AdbProcess::AER_SUCCESS_START == processResult) {
             return;
@@ -287,7 +287,10 @@ void Device::initSignals()
                     m_controller->setScreenPowerMode(ControlMsg::SPM_OFF);
                 }
             } else {
-                m_server->stop();
+                // 回调中可能已触发 disconnectDevice 将 m_server 置空
+                if (m_server) {
+                    m_server->stop();
+                }
             }
         });
         connect(m_server, &Server::serverStoped, this, [this]() {
@@ -380,6 +383,7 @@ void Device::disconnectDevice()
         return;
     }
     m_server->stop();
+    m_server->deleteLater();
     m_server = Q_NULLPTR;
 
     if (m_stream) {

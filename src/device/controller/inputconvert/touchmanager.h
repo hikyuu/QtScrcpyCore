@@ -4,7 +4,7 @@
 #include <QObject>
 #include <QPointF>
 #include <QSize>
-#include <QList>
+#include <QVector>
 #include "input.h"
 #include "controller.h"
 
@@ -27,13 +27,30 @@ public:
     void sendTouchMoveEvent(int id, QPointF pos);
     void sendTouchUpEvent(int id, QPointF pos);
     void resetTouchID(int id, int key); // 解绑/重置touchID
+    void releaseAll();
+
+    quint64 touchGeneration(int id) const;
+    bool isTouchActive(int id, quint64 generation) const;
+
+    enum { MAX_TOUCH_POINTS = 10 };
+
 private:
+    struct TouchSlot
+    {
+        bool used = false;
+        bool down = false;
+        int key = 0;
+        quint64 generation = 0;
+        QPointF lastPos;
+    };
+
     void sendTouchEvent(int id, QPointF pos, AndroidMotioneventAction action);
+    void sendRawTouchEvent(int id, QPointF pos, AndroidMotioneventAction action);
     QPointF calcFrameAbsolutePos(QPointF relativePos);
 
     Controller *m_controller;
     QSize m_frameSize;
-    QList<int> m_multiTouchID;
+    QVector<TouchSlot> m_touchSlots;
 };
 
 #endif // TOUCHMANAGER_H

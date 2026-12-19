@@ -48,10 +48,12 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
     }
     if (m_ctrlSteerWheel.clickMode) {
         if (QEvent::KeyPress == from->type()) {
-            const auto h = m_touchInjector->begin(from->key(), generatePos(m_ctrlSteerWheel.clickPos, 0.01, 3));
+            const QPointF clickPos = generatePos(m_ctrlSteerWheel.clickPos, 0.01, 3);
+            m_keyPosMap[from->key()] = clickPos;
+            const auto h = m_touchInjector->begin(from->key(), clickPos);
             Q_UNUSED(h);
         } else if (QEvent::KeyRelease == from->type()) {
-            m_touchInjector->endByKey(from->key(), m_keyPosMap[from->key()]);
+            m_touchInjector->endByKey(from->key(), m_keyPosMap.value(from->key()));
         }
         return;
     }
@@ -182,13 +184,16 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
         if (m_ctrlSteerWheel.wheeling) {
             return;
         }
-        m_ctrlSteerWheel.wheeling = true;
 
         if (m_ctrlSteerWheel.mobaWheel.mouseWheeling) {
             onStopMobaWheelTimer();
         }
 
         const int id = m_touchInjector->attachIdForKey(m_ctrlSteerWheel.touchKey);
+        if (id < 0) {
+            return;
+        }
+        m_ctrlSteerWheel.wheeling = true;
 
         QPointF centerPos = node.data.steerWheel.centerPos;
         if (m_ctrlSteerWheel.simulateWheel && !m_ctrlSteerWheel.fixedStick) {

@@ -1,3 +1,7 @@
+#include <climits>
+
+#include <QMutexLocker>
+
 #include "videobuffer.h"
 #include "avframeconvert.h"
 extern "C"
@@ -113,14 +117,21 @@ void VideoBuffer::peekRenderedFrame(std::function<void(int width, int height, ui
         return;
     }
 
-    lock();
+    QMutexLocker locker(&m_mutex);
     auto frame = m_renderingframe;
-    int width = frame->width;
-    int height = frame->height;
-    int linesize = frame->linesize[0];
+    if (!frame || frame->width <= 0 || frame->height <= 0 || frame->linesize[0] <= 0) {
+        return;
+    }
+    const int width = frame->width;
+    const int height = frame->height;
+    const int linesize = frame->linesize[0];
+    const qint64 bufferSize = static_cast<qint64>(linesize) * height * 4;
+    if (bufferSize <= 0 || bufferSize > INT_MAX) {
+        return;
+    }
 
     // create buffer
-    uint8_t* rgbBuffer = new uint8_t[linesize * height * 4];
+    uint8_t* rgbBuffer = new uint8_t[static_cast<size_t>(bufferSize)];
     AVFrame *rgbFrame = av_frame_alloc();
     if (!rgbFrame) {
         delete [] rgbBuffer;
@@ -128,28 +139,28 @@ void VideoBuffer::peekRenderedFrame(std::function<void(int width, int height, ui
     }
 
     // bind buffer to AVFrame
-    av_image_fill_arrays(rgbFrame->data, rgbFrame->linesize, rgbBuffer, AV_PIX_FMT_RGB32, width, height, 4);
+    if (av_image_fill_arrays(rgbFrame->data, rgbFrame->linesize, rgbBuffer, AV_PIX_FMT_RGB32, width, height, 4) < 0) {
+        delete [] rgbBuffer;
+        av_frame_free(&rgbFrame);
+        return;
+    }
 
     // convert
     AVFrameConvert convert;
     convert.setSrcFrameInfo(width, height, AV_PIX_FMT_YUV420P);
     convert.setDstFrameInfo(width, height, AV_PIX_FMT_RGB32);
-    bool ret = false;
-    ret = convert.init();
-    if (!ret) {
-        delete [] rgbBuffer;
-        av_free(rgbFrame);
-        return;
-    }
-    ret = convert.convert(frame, rgbFrame);
-    if (!ret) {
-        delete [] rgbBuffer;
-        av_free(rgbFrame);
-        return;
+    bool ret = convert.init();
+    if (ret) {
+        ret = convert.convert(frame, rgbFrame);
     }
     convert.deInit();
-    av_free(rgbFrame);
-    unLock();
+    av_frame_free(&rgbFrame);
+    if (!ret) {
+        delete [] rgbBuffer;
+        return;
+    }
+
+    locker.unlock();
 
     onFrame(width, height, rgbBuffer);
     delete [] rgbBuffer;

@@ -17,13 +17,17 @@ TouchInjectorAdapter::TouchHandle TouchInjectorAdapter::begin(int key, const QPo
         return h;
     }
     h.id = m_touchManager->attachTouchID(key);
+    if (h.id < 0) {
+        return h;
+    }
     m_touchManager->sendTouchDownEvent(h.id, pos);
+    h.generation = m_touchManager->touchGeneration(h.id);
     return h;
 }
 
 void TouchInjectorAdapter::move(const TouchHandle &h, const QPointF &pos)
 {
-    if (!m_touchManager || !h.valid()) {
+    if (!m_touchManager || !isActive(h)) {
         return;
     }
     m_touchManager->sendTouchMoveEvent(h.id, pos);
@@ -31,11 +35,19 @@ void TouchInjectorAdapter::move(const TouchHandle &h, const QPointF &pos)
 
 void TouchInjectorAdapter::end(const TouchHandle &h, const QPointF &pos)
 {
-    if (!m_touchManager || !h.valid()) {
+    if (!m_touchManager || !isActive(h)) {
         return;
     }
     m_touchManager->sendTouchUpEvent(h.id, pos);
     m_touchManager->detachIndexID(h.id);
+}
+
+bool TouchInjectorAdapter::isActive(const TouchHandle &h) const
+{
+    if (!m_touchManager || !h.valid()) {
+        return false;
+    }
+    return m_touchManager->isTouchActive(h.id, h.generation);
 }
 
 int TouchInjectorAdapter::idForKey(int key) const
@@ -67,11 +79,46 @@ void TouchInjectorAdapter::endByKey(int key, const QPointF &pos)
     m_touchManager->detachIndexID(id);
 }
 
+TouchInjectorAdapter::TouchHandle TouchInjectorAdapter::handleForKey(int key) const
+{
+    TouchHandle h;
+    h.key = key;
+    if (!m_touchManager) {
+        return h;
+    }
+    h.id = m_touchManager->getTouchID(key);
+    if (h.id < 0) {
+        h.id = -1;
+        return h;
+    }
+    h.generation = m_touchManager->touchGeneration(h.id);
+    if (h.generation == 0) {
+        h.id = -1;
+    }
+    return h;
+}
+
+TouchInjectorAdapter::TouchHandle TouchInjectorAdapter::handleForId(int id) const
+{
+    TouchHandle h;
+    if (!m_touchManager || id < 0) {
+        return h;
+    }
+    const quint64 generation = m_touchManager->touchGeneration(id);
+    if (generation == 0) {
+        return h;
+    }
+    h.id = id;
+    h.generation = generation;
+    return h;
+}
+
 void TouchInjectorAdapter::detachByKey(int key)
 {
     if (!m_touchManager) {
         return;
     }
+    // detachTouchID will automatically send UP if the touch is still down.
     m_touchManager->detachTouchID(key);
 }
 
@@ -104,7 +151,7 @@ void TouchInjectorAdapter::detachId(int id)
     if (!m_touchManager || id < 0) {
         return;
     }
-//    qDebug()<< "detachId id:" << id;
+    // detachIndexID will automatically send UP if the touch is still down.
     m_touchManager->detachIndexID(id);
 }
 

@@ -6,13 +6,25 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QHostAddress>
+#include <QMutex>
 #include <QPoint>
 #include <QTcpSocket>
 #include <QThread>
-#include <QTimer>
 #include <QWidget>
 #include <controller.h>
 #include <iostream>
+#include <memory>
+
+// UI 线程写入、worker 线程读取的“最新位置邮箱”：只保留最新坐标，避免事件排队积压
+struct MouseMailbox
+{
+    QMutex mutex;
+    double x = 0.5;
+    double y = 0.5;
+    bool gameMap = false;
+    bool hasPending = false;
+    bool flushScheduled = false;
+};
 
 // socket I/O 的 worker，整个生命周期都活在子线程里，
 // 这样 waitForConnected() / write() 都不会阻塞 UI 线程
@@ -21,15 +33,18 @@ class MouseWorker final : public QObject
     Q_OBJECT
 
 public:
-    explicit MouseWorker(QObject *parent = nullptr);
+    explicit MouseWorker(std::shared_ptr<MouseMailbox> mailbox, QObject *parent = nullptr);
     ~MouseWorker() override;
 
 public slots:
     void connectToServer();
-    void sendPos(double x, double y, bool gameMap);
+    void flushLatest();
     void closeSocket();
 
 private:
+    void sendPos(double x, double y, bool gameMap);
+
+    std::shared_ptr<MouseMailbox> m_mailbox;
     QTcpSocket *m_socket = nullptr;
 };
 
@@ -43,10 +58,12 @@ class Mouse final : public QObject
     bool m_hideMouseCursor = false;
     QSize m_frameSize;
     QSize m_showSize;
-    QElapsedTimer elapsedTimer;
 
+    std::shared_ptr<MouseMailbox> m_mailbox;
     QThread m_workerThread;
     MouseWorker *m_worker = nullptr;
+
+    void enqueuePos(double nx, double ny, bool gameMap);
 
 public:
     Mouse(QObject *parent, qsc::DeviceParams params);
@@ -55,10 +72,9 @@ public:
 
 signals:
     void onMouseStop();
-    // 跨线程投递给 worker，参数必须按值传(不能传 QMouseEvent 指针，排队后会悬垂)
-    // x/y 为 [0,1] 归一化坐标，与视频分辨率无关
+    // 跨线程事件驱动发送：坐标通过 m_mailbox 传递，只保留最新值；worker 忙时自动合并，不会排队堆积
     void requestConnect();
-    void requestSendPos(double x, double y, bool gameMap);
+    void requestFlush();
     void requestClose();
 
 public slots:

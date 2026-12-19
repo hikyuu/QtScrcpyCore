@@ -69,6 +69,9 @@ bool InputConvertMoba::processMobaWheelHold(const QMouseEvent *from)
             m_game->m_ctrlSteerWheel.mobaWheel.localPos = localPos;
         } else {
             const int id = m_game->m_touchInjector->attachIdForKey(m_game->m_ctrlSteerWheel.touchKey);
+            if (id < 0) {
+                return true;
+            }
             m_game->m_touchInjector->downId(id, m_game->m_ctrlSteerWheel.mobaWheel.wheelCenterPos);
             qDebug() << "moba wheel down id:" << id << " pos:" << m_game->m_ctrlSteerWheel.mobaWheel.wheelCenterPos;
             m_game->m_ctrlSteerWheel.mobaWheel.localPos = localPos;
@@ -241,20 +244,23 @@ void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QK
         const double skillRatio = node.data.mobaSkill.skillRatio;
 
         m_game->m_ctrlSteerWheel.mobaWheel.skillRatio = skillRatio;
-        const int id = m_game->m_touchInjector->attachIdForKey(from->key());
         const QPointF clickPos = node.data.mobaSkill.keyNode.pos;
         m_game->m_dragDelayData.startPos = clickPos;
 
-        m_game->m_touchInjector->downId(id, clickPos);
         if (quickCast) {
-            QTimer::singleShot(30, m_game, [this, id, key] {
-                m_game->m_touchInjector->upId(id, m_game->m_dragDelayData.startPos);
-                m_game->m_touchInjector->detachId(id);
+            const auto h = m_game->m_touchInjector->begin(from->key(), clickPos);
+            QTimer::singleShot(30, m_game, [this, h, key, clickPos] {
+                m_game->m_touchInjector->end(h, clickPos);
                 qDebug() << "key:" << key;
                 m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
             });
             return;
         }
+        const int id = m_game->m_touchInjector->attachIdForKey(from->key());
+        if (id < 0) {
+            return;
+        }
+        m_game->m_touchInjector->downId(id, clickPos);
         const QPointF &localPos = m_game->m_ctrlSteerWheel.mobaWheel.localPos;
         const QPointF rawPos{ localPos.x() / m_game->m_showSize.width(), localPos.y() / m_game->m_showSize.height() };
         const QPointF distance = m_game->calcPerspectiveSkillDistance(rawPos, m_game->m_ctrlSteerWheel.mobaWheel.characterCenterPos, skillRatio);
@@ -360,6 +366,11 @@ bool InputConvertMoba::handleMobaAttackDirectionKey(const QKeyEvent *from)
         m_attackEndPos = attack.attackPos;
         m_attackSkillRatio = attack.skillRatio;
         const int id = m_game->m_touchInjector->attachIdForKey(m_attackKey);
+        if (id < 0) {
+            m_attackKey = 0;
+            m_attackMode = MobaAttackMode::None;
+            return true;
+        }
         m_game->m_touchInjector->downId(id, attack.attackPos);
         m_attackDragging = true;
         updateMobaAttackDirection(m_game->m_ctrlSteerWheel.mobaWheel.localPos);

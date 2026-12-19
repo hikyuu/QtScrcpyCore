@@ -88,16 +88,12 @@ namespace qsc
     {
         bool ret = false;
         if (!serial.isEmpty() && m_devices.contains(serial)) {
-            auto it = m_devices.find(serial);
-            IDevice *device = it->data();
+            // 先从表里移除，避免 Device 析构发出 deviceDisconnected 后
+            // removeDevice() 又对正在析构的对象调用 deleteLater()
+            QPointer<IDevice> device = m_devices.take(serial);
             if (device) {
-                delete device;
+                delete device.data();
                 ret = true;
-            }
-            // delete 过程中可能已经通过 removeDevice 清掉，这里兼容两种路径：
-            // 既清理失效条目，也避免残留导致后续 connectDevice 被误判为“已连接”
-            if (m_devices.contains(serial)) {
-                m_devices.remove(serial);
             }
         }
         return ret;
@@ -105,13 +101,17 @@ namespace qsc
 
     void DeviceManage::disconnectAllDevice()
     {
-        QMapIterator<QString, QPointer<IDevice>> i(m_devices);
-        while (i.hasNext()) {
-            i.next();
-            if (i.value()) {
-                delete i.value();
+        const QStringList serials = m_devices.keys();
+        for (const QString &serial : serials) {
+            if (!m_devices.contains(serial)) {
+                continue;
+            }
+            QPointer<IDevice> device = m_devices.take(serial);
+            if (device) {
+                delete device.data();
             }
         }
+        m_devices.clear();
     }
 
     void DeviceManage::onDeviceConnected(bool success, const QString &serial, const QString &deviceName, const QSize &size)
@@ -153,8 +153,10 @@ namespace qsc
     void DeviceManage::removeDevice(const QString &serial)
     {
         if (!serial.isEmpty() && m_devices.contains(serial)) {
-            m_devices[serial]->deleteLater();
-            m_devices.remove(serial);
+            QPointer<IDevice> device = m_devices.take(serial);
+            if (device) {
+                device->deleteLater();
+            }
         }
     }
 
