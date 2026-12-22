@@ -84,6 +84,53 @@ void InputConvertGame::clearDragDelayTimer()
     }
 }
 
+bool InputConvertGame::isMobaKeymap()
+{
+    return m_keyMap.isValidMobaWheel() || m_keyMap.isValidMobaAttack();
+}
+
+quint64 InputConvertGame::beginSkillInteraction(int key)
+{
+    const quint64 token = ++m_skillPauseSerial;
+    m_skillPauseTokens.insert(key, token);
+    // 技能触摸必须优先拿到单指序列，先抬起当前仍按下的普攻连点触摸
+    releaseActiveBurstTouches();
+    return token;
+}
+
+void InputConvertGame::endSkillInteraction(int key, quint64 token)
+{
+    auto it = m_skillPauseTokens.find(key);
+    if (it != m_skillPauseTokens.end() && it.value() == token) {
+        m_skillPauseTokens.erase(it);
+    }
+}
+
+void InputConvertGame::clearSkillInteraction(int key)
+{
+    m_skillPauseTokens.remove(key);
+    m_clickPauseTokens.remove(key);
+    if (m_moba) {
+        m_moba->clearSkillPauseToken(key);
+    }
+    if (m_skillPauseTokens.isEmpty()) {
+        m_ctrlSteerWheel.mobaWheel.skillPressed = false;
+    }
+}
+
+void InputConvertGame::releaseActiveBurstTouches()
+{
+    for (const auto &h : std::as_const(m_burstClickActiveHandles)) {
+        m_touchInjector->endActive(h);
+    }
+    m_burstClickActiveHandles.clear();
+}
+
+bool InputConvertGame::isBurstClickPaused() const
+{
+    return !m_skillPauseTokens.isEmpty() || m_ctrlSteerWheel.mobaWheel.skillPressed;
+}
+
 void InputConvertGame::mouseMove()
 {
 
@@ -193,10 +240,13 @@ void InputConvertGame::stopAllInteractions(bool restoreCursor)
     }
 
     // burst click: stop scheduling and detach any remaining mapping (best-effort)
+    releaseActiveBurstTouches();
     for (const int key : std::as_const(m_burstClickKeySet)) {
         m_touchInjector->detachByKey(key);
     }
     m_burstClickKeySet.clear();
+    m_skillPauseTokens.clear();
+    m_clickPauseTokens.clear();
 
     // Also stop any wheel-click mapping
     m_touchInjector->detachByKey(QEvent::Wheel);
@@ -244,6 +294,8 @@ void InputConvertGame::keyboard(void *pVoid)
 void InputConvertGame::prepareToDelete()
 {
     stopAllInteractions(true);
+    // 切换脚本/销毁旧转换器时清除旧脚本的指针样式，新脚本进入 custom 时会重新同步
+    emit mouseCursorStyleChanged(false);
     InputConvertNormal::prepareToDelete();
     if (!m_maskWidget.isNull()) {
         m_maskWidget->hide();
@@ -422,6 +474,12 @@ void InputConvertGame::keyEvent(const QKeyEvent *from, const QSize &frameSize, c
             return;
         }
     }
+    // 任意键抬起都按基础键清理暂停状态：按下和抬起若被解析为不同节点
+    // （如按住 Alt 按下 Q 命中技能加点、松开 Alt 后再松开 Q 命中技能），
+    // 或 KeyRelease 丢失时，避免 m_skillPauseTokens/skillPressed 残留导致普攻永久被暂停
+    if (m_gameMap && QEvent::KeyRelease == from->type()) {
+        clearSkillInteraction(from->key());
+    }
     const KeyMap::KeyMapNode &node = getNode(from);
 
     // 处理开关按键
@@ -548,6 +606,23 @@ void InputConvertGame::loadKeyMap(const QString &json)
     if ((wasToggleMode || newToggleMode) && m_moba) {
         m_moba->resetToggleState();
     }
+}
+
+void InputConvertGame::setGameMapEnabled(bool enabled)
+{
+    if (m_gameMap == enabled) {
+        return;
+    }
+    switchGameMap();
+}
+
+void InputConvertGame::setAttackCursorActive(bool active)
+{
+    if (m_attackCursorActive == active) {
+        return;
+    }
+    m_attackCursorActive = active;
+    emit mouseCursorAttackChanged(active);
 }
 
 void InputConvertGame::setMouseMoveRefSize(const QSize &size)
@@ -816,20 +891,33 @@ void InputConvertGame::getDelayQueue(
 
 void InputConvertGame::processKeyClick(bool clickTwice, const KeyMap::KeyMapNode &node, const QKeyEvent *from)
 {
+    const int key = from->key();
+    if (!clickTwice && isMobaKeymap()) {
+        if (QEvent::KeyPress == from->type()) {
+            m_clickPauseTokens.insert(key, beginSkillInteraction(key));
+        } else if (QEvent::KeyRelease == from->type()) {
+            auto it = m_clickPauseTokens.find(key);
+            if (it != m_clickPauseTokens.end()) {
+                endSkillInteraction(key, it.value());
+                m_clickPauseTokens.erase(it);
+            }
+        }
+    }
+
     if (QEvent::KeyPress == from->type()) {
         QPointF processedPos = generatePos(node.data.click.keyNode.pos, node.data.click.keyNode.radius);
-        m_keyPosMap[from->key()] = processedPos;
-        const auto h = m_touchInjector->begin(from->key(), processedPos);
+        m_keyPosMap[key] = processedPos;
+        const auto h = m_touchInjector->begin(key, processedPos);
         if (clickTwice) {
             m_touchInjector->end(h, processedPos);
         }
     } else if (QEvent::KeyRelease == from->type()) {
-        const QPointF releasePos = m_keyPosMap.value(from->key());
+        const QPointF releasePos = m_keyPosMap.value(key);
         if (clickTwice) {
-            const auto h = m_touchInjector->begin(from->key(), releasePos);
+            const auto h = m_touchInjector->begin(key, releasePos);
             m_touchInjector->end(h, releasePos);
         } else {
-            m_touchInjector->endByKey(from->key(), releasePos);
+            m_touchInjector->endByKey(key, releasePos);
         }
     }
 }
@@ -869,6 +957,9 @@ void InputConvertGame::processKeyClickMulti(const KeyMap::DelayClickNode *nodes,
 
     int key = from->key();
     int delay = 0;
+    const bool moba = isMobaKeymap();
+    const quint64 pauseToken = moba ? beginSkillInteraction(key) : 0;
+    int maxUpDelay = 0;
 
     for (int i = 0; i < count; i++) {
         if (nodes[i].delay > 0) {
@@ -886,7 +977,14 @@ void InputConvertGame::processKeyClickMulti(const KeyMap::DelayClickNode *nodes,
         }
         // Don't up it too fast
         delay += QRandomGenerator::global()->bounded(10, 20);
-        const int upDelay = delay;
+        int upDelay = delay;
+        // 单点“快速施法”式映射：保证至少跨过一帧的按压时长，避免被游戏漏识别
+        if (moba && count == 1 && pressTime <= 0 && nodes[i].pressTime <= 0 && nodes[i].delay <= 0
+            && upDelay - downDelay < 50) {
+            upDelay = downDelay + 50;
+            delay = upDelay;
+        }
+        maxUpDelay = qMax(maxUpDelay, upDelay);
         const quint64 epoch = m_interactionEpoch;
 
         QTimer::singleShot(downDelay, this, [this, key, clickPos, downDelay, upDelay, epoch]() {
@@ -896,6 +994,10 @@ void InputConvertGame::processKeyClickMulti(const KeyMap::DelayClickNode *nodes,
             const auto h = m_touchInjector->begin(key, clickPos);
             QTimer::singleShot(upDelay - downDelay, this, [this, h, clickPos]() { m_touchInjector->end(h, clickPos); });
         });
+    }
+
+    if (moba) {
+        QTimer::singleShot(maxUpDelay + 10, this, [this, key, pauseToken]() { endSkillInteraction(key, pauseToken); });
     }
 }
 
@@ -1416,6 +1518,9 @@ bool InputConvertGame::switchGameMap()
         // 切回正常映射时，先抬起所有自定义映射产生的触摸并停止其定时器/状态
         stopAllInteractions(false);
     }
+    // 指针样式由 custom 模式与脚本声明决定，与是否隐藏 PC 指针解耦：
+    // MOBA 脚本没有 mouseMoveMap，不隐藏 PC 指针但也需要同步 LOL 指针样式
+    emit mouseCursorStyleChanged(m_gameMap && m_keyMap.getCursorStyle() == QLatin1String("lol"));
     if (!m_keyMap.isValidMouseMoveMap()) {
         return m_gameMap;
     }
@@ -1655,15 +1760,28 @@ void InputConvertGame::cycleClick(QPointF pos, int clickInterval, int key)
     // 捕获本次循环的 token，切换目标/重启连点后旧回调发现 token 不一致会直接退出
     const quint64 token = m_burstClickToken.value(key, 0);
 
-    const auto h = m_ctrlSteerWheel.mobaWheel.skillPressed ? TouchInjectorAdapter::TouchHandle() : m_touchInjector->begin(key, pos);
+    TouchInjectorAdapter::TouchHandle h;
+    if (!isBurstClickPaused()) {
+        h = m_touchInjector->begin(key, pos);
+        if (h.valid()) {
+            m_burstClickActiveHandles.insert(key, h);
+        }
+    }
 
     int delay = QRandomGenerator::global()->bounded(10, 20);
     int nextClick = clickInterval - delay;
     QTimer::singleShot(delay, this, [this, key, token, h, processedPos, pos, nextClick, clickInterval]() {
+        // 无论 token 是否失效，都必须先结束本次创建的触摸，避免普攻 pointer 悬挂
+        if (h.valid()) {
+            const auto it = m_burstClickActiveHandles.find(key);
+            if (it != m_burstClickActiveHandles.end() && it.value().id == h.id && it.value().generation == h.generation) {
+                m_burstClickActiveHandles.erase(it);
+            }
+            m_touchInjector->end(h, processedPos);
+        }
         if (m_burstClickToken.value(key, 0) != token) {
             return;
         }
-        m_touchInjector->end(h, processedPos);
         if (!m_burstClickKeySet.contains(key)) {
             return;
         }

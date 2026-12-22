@@ -204,6 +204,17 @@ void TouchManager::releaseAll()
     }
 }
 
+bool TouchManager::releaseTouch(int id, quint64 generation)
+{
+    if (!isTouchActive(id, generation)) {
+        return false;
+    }
+    const QPointF lastPos = m_touchSlots[id].lastPos;
+    sendTouchUpEvent(id, lastPos);
+    detachIndexID(id);
+    return true;
+}
+
 quint64 TouchManager::touchGeneration(int id) const
 {
     if (id < 0 || id >= m_touchSlots.size() || !m_touchSlots[id].used) {

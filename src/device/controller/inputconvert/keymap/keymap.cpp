@@ -50,6 +50,8 @@ void KeyMap::loadKeyMap(const QString &json)
         m_customMouseClick = getItemBool(rootObj, "customMouseClick");
     }
 
+    m_cursorStyle = checkItemString(rootObj, "cursor") ? getItemString(rootObj, "cursor").trimmed().toLower() : QString();
+
     // mouseMoveMap
     if (checkItemObject(rootObj, "mouseMoveMap")) {
         QJsonObject mouseMoveMap = getItemObject(rootObj, "mouseMoveMap");
@@ -965,12 +967,6 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
             qWarning() << "json error: KMT_MOBA_WHEEL invalid mouseControlMode:" << mode << ", fallback to hold";
         }
     }
-    // toggle 模式下指针映射点击键缺省为 Key_A，锁存键缺省为 RightButton
-    if (keyMapNode.data.mobaWheel.mouseMode == MobaWheelMouseMode::Toggle && !hasKey) {
-        keyMapNode.data.mobaWheel.keyNode.type = AT_KEY;
-        keyMapNode.data.mobaWheel.keyNode.key = Qt::Key_A;
-    }
-
     if (checkItemString(node, "releaseKey")) {
         QPair<ActionType, int> releaseKey = getItemKey(node, "releaseKey");
         if (releaseKey.first == AT_INVALID) {
@@ -981,13 +977,13 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
         }
     }
 
-    keyMapNode.data.mobaWheel.latchKey.type = AT_MOUSE;
-    keyMapNode.data.mobaWheel.latchKey.key = Qt::RightButton;
+    keyMapNode.data.mobaWheel.latchKey.type = AT_KEY;
+    keyMapNode.data.mobaWheel.latchKey.key = Qt::Key_A;
     if (checkItemString(node, "latchKey")) {
         QPair<ActionType, int> latchKey = getItemKey(node, "latchKey");
         if (latchKey.first == AT_INVALID) {
             qWarning() << "json error: KMT_MOBA_WHEEL invalid latchKey:" << node.value("latchKey").toString()
-                       << ", fallback to RightButton";
+                       << ", fallback to Key_A";
         } else {
             keyMapNode.data.mobaWheel.latchKey.type = latchKey.first;
             keyMapNode.data.mobaWheel.latchKey.key = latchKey.second;
@@ -1141,6 +1137,11 @@ bool KeyMap::checkForMobaAttack(const QJsonObject &node)
 bool KeyMap::getCustomMouseClick() const
 {
     return m_customMouseClick;
+}
+
+QString KeyMap::getCursorStyle() const
+{
+    return m_cursorStyle;
 }
 
 QList<KeyMap::KeyMapNode> KeyMap::getKeyMapNodeByType(KeyMapType type)

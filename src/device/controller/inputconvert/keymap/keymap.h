@@ -225,6 +225,7 @@ public:
     const KeyMap::KeyMapNode &getSteerWheelMap();
     const KeyMap::KeyMapNode &getMobaWheelMap();
     bool getCustomMouseClick() const;
+    QString getCursorStyle() const;
 
 private:
     // set up the reverse map from key/event event to keyMapNode
@@ -299,6 +300,7 @@ private:
     QVector<KeyMapNode> m_keyMapNodes;
     KeyNode m_switchKey = { AT_KEY, Qt::Key_QuoteLeft };
     bool m_customMouseClick = false;
+    QString m_cursorStyle;
     // just for return
     KeyMapNode m_invalidNode;
 

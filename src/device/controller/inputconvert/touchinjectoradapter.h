@@ -25,6 +25,7 @@ public:
     TouchHandle begin(int key, const QPointF &pos);
     void move(const TouchHandle &h, const QPointF &pos);
     void end(const TouchHandle &h, const QPointF &pos);
+    bool endActive(const TouchHandle &h);
     bool isActive(const TouchHandle &h) const;
 
     // Key-based helpers (mirror current call-sites patterns).

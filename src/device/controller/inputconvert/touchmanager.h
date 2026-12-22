@@ -28,6 +28,7 @@ public:
     void sendTouchUpEvent(int id, QPointF pos);
     void resetTouchID(int id, int key); // 解绑/重置touchID
     void releaseAll();
+    bool releaseTouch(int id, quint64 generation);
 
     quint64 touchGeneration(int id) const;
     bool isTouchActive(int id, quint64 generation) const;

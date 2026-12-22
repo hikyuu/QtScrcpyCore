@@ -124,6 +124,8 @@ namespace qsc
     signals:
         void deviceConnected(bool success, const QString &serial, const QString &deviceName, const QSize &size);
         void deviceDisconnected(QString serial);
+        // Android 端回传的前台应用包名（需要 mouse-cursor APK 支持订阅）
+        void foregroundPackageChanged(const QString &serial, const QString &packageName);
 
     public:
         virtual void setUserData(void *data) = 0;
@@ -169,6 +171,8 @@ namespace qsc
 
         virtual void updateScript(QString script) = 0;
         virtual bool isCurrentCustomKeymap() = 0;
+        virtual void setGameMapEnabled(bool enabled) = 0;
+        virtual QString getForegroundPackage() = 0;
     };
 
     class IDeviceManage : public QObject

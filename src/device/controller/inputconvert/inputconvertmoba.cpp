@@ -3,6 +3,9 @@
 #include "inputconvertgame_utils.h"
 #include "game/moba/mobawheeltogglemode.h"
 
+// 快捷施法按压时长：先保留 30ms
+static const int MOBA_QUICK_CAST_PRESS_MS = 30;
+
 InputConvertMoba::InputConvertMoba(InputConvertGame *game) : QObject(game), m_game(game), m_toggle(new MobaWheelToggleMode(game)) {}
 
 InputConvertMoba::~InputConvertMoba()
@@ -239,6 +242,8 @@ void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QK
                 stopMobaWheel();
             }
         }
+        // 技能按下：立即结束当前普攻连点触摸，并在技能交互期间禁止新的普攻 DOWN
+        const quint64 pauseToken = m_game->beginSkillInteraction(from->key());
         m_game->m_ctrlSteerWheel.mobaWheel.quickCast = quickCast;
         m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = true;
         const double skillRatio = node.data.mobaSkill.skillRatio;
@@ -249,15 +254,20 @@ void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QK
 
         if (quickCast) {
             const auto h = m_game->m_touchInjector->begin(from->key(), clickPos);
-            QTimer::singleShot(30, m_game, [this, h, key, clickPos] {
+            QTimer::singleShot(MOBA_QUICK_CAST_PRESS_MS, m_game, [this, h, key, clickPos, pauseToken] {
                 m_game->m_touchInjector->end(h, clickPos);
                 qDebug() << "key:" << key;
+                m_game->endSkillInteraction(key, pauseToken);
                 m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
             });
             return;
         }
+        m_skillPauseTokens.insert(from->key(), pauseToken);
         const int id = m_game->m_touchInjector->attachIdForKey(from->key());
         if (id < 0) {
+            m_game->endSkillInteraction(from->key(), pauseToken);
+            m_skillPauseTokens.remove(from->key());
+            m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
             return;
         }
         m_game->m_touchInjector->downId(id, clickPos);
@@ -284,7 +294,7 @@ void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QK
         const int id = m_game->m_touchInjector->idForKey(from->key());
         m_game->m_touchInjector->upId(id, m_game->m_dragDelayData.currentPos);
         m_game->m_touchInjector->detachId(id);
-        m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
+        m_game->clearSkillInteraction(from->key());
     }
 }
 
@@ -314,6 +324,11 @@ void InputConvertMoba::resetToggleState()
     if (m_toggle) {
         m_toggle->resetState();
     }
+}
+
+void InputConvertMoba::clearSkillPauseToken(int key)
+{
+    m_skillPauseTokens.remove(key);
 }
 
 bool InputConvertMoba::processMobaAttackMouse(const QMouseEvent *from, const KeyMap::KeyMapNode &node)
@@ -369,12 +384,14 @@ bool InputConvertMoba::handleMobaAttackDirectionKey(const QKeyEvent *from)
         if (id < 0) {
             m_attackKey = 0;
             m_attackMode = MobaAttackMode::None;
+            syncAttackCursorState();
             return true;
         }
         m_game->m_touchInjector->downId(id, attack.attackPos);
         m_attackDragging = true;
         updateMobaAttackDirection(m_game->m_ctrlSteerWheel.mobaWheel.localPos);
         qDebug() << "moba attack mode: mouse direction" << "key:" << from->key();
+        syncAttackCursorState();
         return true;
     }
     return false;
@@ -442,6 +459,7 @@ void InputConvertMoba::switchMobaAttackTarget()
     stopMobaAttack();
     m_attackKey = key;
     startMobaAttackLoop(key, mode, clickPos);
+    syncAttackCursorState();
 }
 
 void InputConvertMoba::handleMobaAttackPress(const KeyMap::KeyMapNode &node, const int key, const Qt::KeyboardModifiers modifiers, const QPointF &localPos)
@@ -469,6 +487,7 @@ void InputConvertMoba::handleMobaAttackPress(const KeyMap::KeyMapNode &node, con
     } else {
         startMobaAttackLoop(key, MobaAttackMode::Attack, m_attackAttackPos);
     }
+    syncAttackCursorState();
 }
 
 void InputConvertMoba::handleMobaAttackRelease(const int key)
@@ -513,6 +532,7 @@ void InputConvertMoba::handleMobaAttackRelease(const int key)
         m_attackKey = holdKey;
         startMobaAttackLoop(holdKey, mode, clickPos);
     }
+    syncAttackCursorState();
 }
 
 void InputConvertMoba::stopMobaAttack()
@@ -536,9 +556,19 @@ void InputConvertMoba::stopMobaAttack()
 void InputConvertMoba::resetMobaAttackState()
 {
     stopMobaAttack();
+    syncAttackCursorState();
+    m_skillPauseTokens.clear();
     m_attackHoldKey = 0;
     m_attackShiftHeld = false;
     m_attackAltHeld = false;
+}
+
+void InputConvertMoba::syncAttackCursorState()
+{
+    if (!m_game) {
+        return;
+    }
+    m_game->setAttackCursorActive(m_attackKey != 0);
 }
 
 void InputConvertMoba::updateMobaAttackDirection(const QPointF &localPos)

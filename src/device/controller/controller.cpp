@@ -56,6 +56,8 @@ void Controller::updateScript(const QString &gameScript)
         connect(convertGame, &InputConvertGame::mouseCursorHided, this, [this](bool hide) {
             emit mouseCursorHided(hide);
         });
+        connect(convertGame, &InputConvertGame::mouseCursorStyleChanged, this, &Controller::mouseCursorStyleChanged);
+        connect(convertGame, &InputConvertGame::mouseCursorAttackChanged, this, &Controller::mouseCursorAttackChanged);
     } else {
         m_inputConvert = new InputConvertNormal(this);
     }
@@ -65,6 +67,13 @@ void Controller::updateScript(const QString &gameScript)
     // 切换 keymap 会重建 InputConvert，需要把已探测到的设备尺寸重新注入
     if (m_deviceSize.isValid()) {
         m_inputConvert->setMouseMoveRefSize(m_deviceSize);
+    }
+}
+
+void Controller::setGameMapEnabled(bool enabled)
+{
+    if (m_inputConvert) {
+        m_inputConvert->setGameMapEnabled(enabled);
     }
 }
 

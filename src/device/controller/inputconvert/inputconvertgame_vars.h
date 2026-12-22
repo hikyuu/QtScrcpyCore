@@ -33,6 +33,7 @@ QSize m_frameSize;
 QSize m_showSize;
 double m_showSizeRatio{};
 bool m_gameMap = false;
+bool m_attackCursorActive = false;
 QPointer<MaskWidget> m_maskWidget;
 bool m_customNormalMouseClick = false;
 //准心模式鼠标移动镜头
@@ -43,6 +44,10 @@ QSet<int> m_burstClickKeySet;
 // 连点循环代际号：同一按键重启目标时递增，旧 QTimer::singleShot 回调据此自动失效
 QMap<int, quint64> m_burstClickToken;
 quint64 m_burstClickSerial = 0;
+QMap<int, TouchInjectorAdapter::TouchHandle> m_burstClickActiveHandles;
+QMap<int, quint64> m_skillPauseTokens;
+QMap<int, quint64> m_clickPauseTokens;
+quint64 m_skillPauseSerial = 0;
 quint64 m_interactionEpoch = 0;
 QPointF m_currentSpeedRatio;
 //    QPoint lastAbsolutePos;

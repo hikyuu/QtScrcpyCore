@@ -21,9 +21,6 @@ void MobaWheelToggleMode::clearDelayQueue()
 
 bool MobaWheelToggleMode::onMouseWheel(const QMouseEvent *from)
 {
-    auto &steerWheel = m_game->m_ctrlSteerWheel;
-    auto &mobaWheel = steerWheel.mobaWheel;
-
     if (QEvent::MouseButtonRelease == from->type()) {
         // Toggle mode ignores mouse release completely.
         return true;
@@ -39,39 +36,55 @@ bool MobaWheelToggleMode::onMouseWheel(const QMouseEvent *from)
         return true;
     }
 
-    if (wheelNode.data.mobaWheel.keyNode.key != from->button()) {
+    const KeyMap::KeyNode &keyNode = wheelNode.data.mobaWheel.keyNode;
+    if (keyNode.type == KeyMap::AT_MOUSE && keyNode.key == from->button()) {
+        activatePointerMapping(from->localPos(), from->button());
         return true;
     }
 
-    mobaWheel.localPos = from->localPos();
+    const KeyMap::KeyNode &latchKey = wheelNode.data.mobaWheel.latchKey;
+    if (latchKey.type == KeyMap::AT_MOUSE && latchKey.key == from->button()) {
+        toggleDirectionLatch();
+        return true;
+    }
+    return true;
+}
 
-    if (!steerWheel.wheeling) {
-        clearDelayQueue();
-        steerWheel.touchKey = from->button();
-        steerWheel.centerPos = mobaWheel.wheelCenterPos;
-        steerWheel.delayData.currentPos = mobaWheel.wheelCenterPos;
-        steerWheel.delayData.pressedNum = 0;
-        steerWheel.delayData.historyPoints.clear();
+void MobaWheelToggleMode::activatePointerMapping(const QPointF &localPos, int touchKey)
+{
+    auto &steerWheel = m_game->m_ctrlSteerWheel;
+    auto &mobaWheel = steerWheel.mobaWheel;
 
-        const int id = m_game->m_touchInjector->attachIdForKey(steerWheel.touchKey);
-        if (id < 0) {
-            return true;
-        }
-        m_game->m_touchInjector->downId(id, mobaWheel.wheelCenterPos);
-        qDebug() << "moba wheel toggle down id:" << id << " pos:" << mobaWheel.wheelCenterPos;
+    mobaWheel.localPos = localPos;
 
-        steerWheel.wheeling = true;
-        steerWheel.mobaWheel.mouseWheeling = false;
-        steerWheel.mobaWheel.buttonPressed = false;
-    } else {
-        clearDelayQueue();
+    // 轮盘已按下时先重置轮盘，再重新按下
+    if (steerWheel.wheeling) {
+        releaseImmediately();
     }
 
-    // 每次点击轮盘键行为保持幂等：复用/确保轮盘已激活，开启鼠标映射并按当前鼠标方位立即发送移动
+    clearDelayQueue();
+    steerWheel.touchKey = touchKey;
+    steerWheel.centerPos = mobaWheel.wheelCenterPos;
+    steerWheel.delayData.currentPos = mobaWheel.wheelCenterPos;
+    steerWheel.delayData.pressedNum = 0;
+    steerWheel.delayData.historyPoints.clear();
+
+    const int id = m_game->m_touchInjector->attachIdForKey(steerWheel.touchKey);
+    if (id < 0) {
+        return;
+    }
+    m_game->m_touchInjector->downId(id, mobaWheel.wheelCenterPos);
+    qDebug() << "moba wheel toggle down id:" << id << " pos:" << mobaWheel.wheelCenterPos;
+
+    steerWheel.wheeling = true;
+    steerWheel.mobaWheel.mouseWheeling = false;
+    steerWheel.mobaWheel.buttonPressed = false;
+
+    // 每次点击轮盘键：确保轮盘已激活，开启鼠标映射并按当前鼠标方位立即发送移动
+    m_directionLatched = false;
     steerWheel.mobaWheel.mouseMapping = true;
     m_game->m_mobaMouseMovePending = true;
     onMouseMoveInternal();
-    return true;
 }
 
 bool MobaWheelToggleMode::onMouseMove(const QMouseEvent *from)
@@ -80,7 +93,7 @@ bool MobaWheelToggleMode::onMouseMove(const QMouseEvent *from)
     auto &mobaWheel = steerWheel.mobaWheel;
 
     mobaWheel.localPos = from->localPos();
-    if (steerWheel.wheeling && mobaWheel.mouseMapping) {
+    if (steerWheel.wheeling && mobaWheel.mouseMapping && !m_directionLatched) {
         m_game->m_mobaMouseMovePending = true;
     }
     return true;
@@ -91,7 +104,7 @@ void MobaWheelToggleMode::onMouseMoveInternal()
     auto &steerWheel = m_game->m_ctrlSteerWheel;
     auto &mobaWheel = steerWheel.mobaWheel;
 
-    if (!steerWheel.wheeling || !mobaWheel.mouseMapping) {
+    if (!steerWheel.wheeling || !mobaWheel.mouseMapping || m_directionLatched) {
         return;
     }
 
@@ -109,17 +122,53 @@ void MobaWheelToggleMode::onMouseMoveInternal()
     m_game->m_touchInjector->moveId(touchId, endPos);
 }
 
+void MobaWheelToggleMode::toggleDirectionLatch()
+{
+    auto &steerWheel = m_game->m_ctrlSteerWheel;
+    auto &mobaWheel = steerWheel.mobaWheel;
+
+    if (!steerWheel.wheeling || !mobaWheel.mouseMapping) {
+        return;
+    }
+
+    if (!m_directionLatched) {
+        // 锁存前先把当前指针方位落到轮盘，之后鼠标移动不再改变方向
+        onMouseMoveInternal();
+        m_directionLatched = true;
+        m_game->m_mobaMouseMovePending = false;
+        qDebug() << "moba wheel direction latched, pos:" << mobaWheel.endPos;
+    } else {
+        m_directionLatched = false;
+        m_game->m_mobaMouseMovePending = true;
+        qDebug() << "moba wheel direction unlatched";
+    }
+}
+
 bool MobaWheelToggleMode::onKeyEvent(const QKeyEvent *from)
 {
     const KeyMap::KeyMapNode &wheelNode = m_game->m_keyMap.getMobaWheelMap();
     const KeyMap::KeyNode &releaseKey = wheelNode.data.mobaWheel.releaseKey;
-    if (releaseKey.type != KeyMap::AT_KEY || releaseKey.key != from->key()) {
-        return false;
+    if (releaseKey.type == KeyMap::AT_KEY && releaseKey.key == from->key()) {
+        if (QEvent::KeyPress == from->type()) {
+            releaseImmediately();
+        }
+        return true;
     }
-    if (QEvent::KeyPress == from->type()) {
-        releaseImmediately();
+    const KeyMap::KeyNode &keyNode = wheelNode.data.mobaWheel.keyNode;
+    if (keyNode.type == KeyMap::AT_KEY && keyNode.key == from->key()) {
+        if (QEvent::KeyPress == from->type()) {
+            activatePointerMapping(m_game->m_ctrlSteerWheel.mobaWheel.localPos, from->key());
+        }
+        return true;
     }
-    return true;
+    const KeyMap::KeyNode &latchKey = wheelNode.data.mobaWheel.latchKey;
+    if (latchKey.type == KeyMap::AT_KEY && latchKey.key == from->key()) {
+        if (QEvent::KeyPress == from->type()) {
+            toggleDirectionLatch();
+        }
+        return true;
+    }
+    return false;
 }
 
 void MobaWheelToggleMode::releaseImmediately()
@@ -137,6 +186,7 @@ void MobaWheelToggleMode::releaseImmediately()
     mobaWheel.mouseMapping = false;
     mobaWheel.mouseWheeling = false;
     mobaWheel.buttonPressed = false;
+    m_directionLatched = false;
     m_game->m_mobaMouseMovePending = false;
 
     if (!steerWheel.wheeling) {

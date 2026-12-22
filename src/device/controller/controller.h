@@ -23,6 +23,7 @@ public:
     void test(QRect rc);
 
     void updateScript(const QString &gameScript = "");
+    void setGameMapEnabled(bool enabled);
     bool isCurrentCustomKeymap() const;
 
     // 设备物理分辨率(长边×短边)，连接设备时由 Device 注入，
@@ -61,6 +62,8 @@ public:
 signals:
     void grabCursor(bool grab);
     void mouseCursorHided(bool hide);
+    void mouseCursorStyleChanged(bool lolCursor);
+    void mouseCursorAttackChanged(bool active);
 
 protected:
     bool event(QEvent *event);

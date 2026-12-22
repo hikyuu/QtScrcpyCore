@@ -38,6 +38,12 @@ public:
         Q_UNUSED(size);
     }
 
+    // 自动按前台应用切换脚本时使用：启用/关闭自定义键位映射
+    virtual void setGameMapEnabled(bool enabled)
+    {
+        Q_UNUSED(enabled);
+    }
+
 signals:
     void grabCursor(bool grab);
 

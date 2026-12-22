@@ -42,6 +42,14 @@ void TouchInjectorAdapter::end(const TouchHandle &h, const QPointF &pos)
     m_touchManager->detachIndexID(h.id);
 }
 
+bool TouchInjectorAdapter::endActive(const TouchHandle &h)
+{
+    if (!m_touchManager || !isActive(h)) {
+        return false;
+    }
+    return m_touchManager->releaseTouch(h.id, h.generation);
+}
+
 bool TouchInjectorAdapter::isActive(const TouchHandle &h) const
 {
     if (!m_touchManager || !h.valid()) {

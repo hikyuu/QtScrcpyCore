@@ -46,6 +46,11 @@ public:
 
     virtual void setMouseMoveRefSize(const QSize &size);
 
+    void setGameMapEnabled(bool enabled) override;
+
+    // 普通攻击状态变化时由 InputConvertMoba 通知，用于切换手机端指针样式
+    void setAttackCursorActive(bool active);
+
 protected:
     void updateSize(const QSize &frameSize, const QSize &showSize);
 
@@ -100,6 +105,8 @@ protected:
 signals:
 
     void mouseCursorHided(bool hide);
+    void mouseCursorStyleChanged(bool lolCursor);
+    void mouseCursorAttackChanged(bool active);
 
 private slots:
 
@@ -161,6 +168,15 @@ private:
 
     QTimer *ensureDragDelayTimer();
     void clearDragDelayTimer();
+
+    // 技能交互期间暂停普攻连点并释放当前活动普攻触摸
+    quint64 beginSkillInteraction(int key);
+    void endSkillInteraction(int key, quint64 token);
+    // 按基础键无条件清理暂停状态，避免按下/抬起映射到不同节点时 token 残留
+    void clearSkillInteraction(int key);
+    void releaseActiveBurstTouches();
+    bool isBurstClickPaused() const;
+    bool isMobaKeymap();
 
     KeyMap::KeyMapNode getNode(const QKeyEvent *from);
 

@@ -2,6 +2,7 @@
 #define INPUTCONVERTMOBA_H
 
 #include <QObject>
+#include <QMap>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include "keymap.h"
@@ -26,6 +27,7 @@ public:
 
     bool processMobaWheelKey(const QKeyEvent *from);
     void resetToggleState();
+    void clearSkillPauseToken(int key);
 
     // KMT_MOBA_ATTACK：普通攻击本体（循环点击）与按住时的鼠标方位映射
     bool processMobaAttackMouse(const QMouseEvent *from, const KeyMap::KeyMapNode &node);
@@ -53,6 +55,7 @@ private:
     void startMobaAttackLoop(int key, MobaAttackMode mode, const QPointF &clickPos); // 在指定坐标启动/重启连点循环
     void switchMobaAttackTarget(); // 普攻保持按下时根据当前修饰键切换循环目标
     void updateMobaAttackDirection(const QPointF &localPos);
+    void syncAttackCursorState(); // 把当前是否处于普攻状态同步给手机端指针样式
 
     InputConvertGame *m_game;
     MobaWheelToggleMode *m_toggle = nullptr;
@@ -70,6 +73,7 @@ private:
     QPointF m_attackBasePos;
     QPointF m_attackEndPos;
     double m_attackSkillRatio = 3.3;
+    QMap<int, quint64> m_skillPauseTokens;
 };
 
 #endif // INPUTCONVERTMOBA_H

@@ -78,6 +78,8 @@ namespace qsc
 
         void updateScript(QString script) override;
         bool isCurrentCustomKeymap() override;
+        void setGameMapEnabled(bool enabled) override;
+        QString getForegroundPackage() override;
 
     signals:
         void onMouseEvent(const QMouseEvent *pEvent, const QSize size, const QSize qSize);
@@ -101,6 +103,7 @@ namespace qsc
 
         QElapsedTimer m_startTimeCount;
         DeviceParams m_params;
+        QString m_lastForegroundPackage;
         std::set<DeviceObserver *> m_deviceObservers;
         void *m_userData = nullptr;
 

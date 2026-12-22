@@ -94,6 +94,18 @@ void Device::updateScript(QString script)
     }
 }
 
+void Device::setGameMapEnabled(bool enabled)
+{
+    if (m_controller) {
+        m_controller->setGameMapEnabled(enabled);
+    }
+}
+
+QString Device::getForegroundPackage()
+{
+    return m_lastForegroundPackage;
+}
+
 void Device::keyboard(void *pVoid)
 {
     if (m_controller) {
@@ -200,6 +212,15 @@ bool Device::isReversePort(quint16 port)
 
 void Device::initSignals()
 {
+    if (m_mouse) {
+        connect(m_mouse, &Mouse::foregroundPackageChanged, this, [this](const QString &packageName) {
+            if (packageName.isEmpty() || packageName == m_lastForegroundPackage) {
+                return;
+            }
+            m_lastForegroundPackage = packageName;
+            emit foregroundPackageChanged(m_params.serial, packageName);
+        });
+    }
     if (m_controller) {
         connect(m_controller, &Controller::grabCursor, this, [this](bool grab){
             for (const auto& item : m_deviceObservers) {
@@ -207,6 +228,8 @@ void Device::initSignals()
             }
         });
         connect(m_controller, &Controller::mouseCursorHided, m_mouse, &Mouse::onHideMouseCursor);
+        connect(m_controller, &Controller::mouseCursorStyleChanged, m_mouse, &Mouse::onCursorStyleChanged);
+        connect(m_controller, &Controller::mouseCursorAttackChanged, m_mouse, &Mouse::onAttackCursorChanged);
     }
     if (m_fileHandler) {
         connect(m_fileHandler, &FileHandler::fileHandlerResult, this, [this](FileHandler::FILE_HANDLER_RESULT processResult, bool isApk) {
