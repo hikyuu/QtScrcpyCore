@@ -10,6 +10,7 @@
 #include "controlmsg.h"
 
 class Controller;
+class KeyMap;
 class InputConvertBase : public QObject
 {
     Q_OBJECT
@@ -22,11 +23,23 @@ public:
     virtual void mouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize) = 0;
     virtual void rawMouseEvent(int dx, int dy, DWORD buttons) = 0;
     virtual void activated(bool isActive)  = 0;
-    virtual void keyboard(void *pVoid) = 0;
     virtual void prepareToDelete() = 0;
     virtual void wheelEvent(const QWheelEvent *from, const QSize &frameSize, const QSize &showSize) = 0;
     virtual void keyEvent(const QKeyEvent *from, const QSize &frameSize, const QSize &showSize) = 0;
     virtual bool isCurrentCustomKeymap()
+    {
+        return false;
+    }
+
+    // 当前转换器持有的已解析键位脚本（只读，生命周期与转换器一致）；
+    // 未启用自定义键位映射的转换器返回 nullptr。
+    virtual const KeyMap *keyMap() const
+    {
+        return nullptr;
+    }
+
+    // 当前转换器是否真正需要系统级 raw mouse 输入（用于 UI 侧过滤 WM_INPUT）
+    virtual bool needsRawMouseInput()
     {
         return false;
     }

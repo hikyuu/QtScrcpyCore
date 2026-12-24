@@ -71,6 +71,10 @@ set(QSC_DEVICE_SOURCES
     src/device/controller/inputconvert/inputconvertmoba.cpp
     src/device/controller/inputconvert/inputconvertgame_utils.h
     src/device/controller/inputconvert/inputconvertgame_utils.cpp
+    src/device/controller/inputconvert/game/gameinputcontext.h
+    src/device/controller/inputconvert/game/gameinputcontext.cpp
+    src/device/controller/inputconvert/game/attackgesture.h
+    src/device/controller/inputconvert/game/attackgesture.cpp
     src/device/controller/inputconvert/game/mouseevent.cpp
     src/device/controller/inputconvert/game/steerwheel.cpp
     src/device/controller/inputconvert/game/moba/mobautils.cpp
@@ -104,12 +108,8 @@ set(QSC_DEVICE_SOURCES
     src/device/server/videosocket.cpp
     src/device/demuxer/demuxer.h
     src/device/demuxer/demuxer.cpp
-    src/device/controller/inputconvert/maskwidget.h
-    src/device/controller/inputconvert/maskwidget.cpp
     src/device/controller/inputconvert/touchmanager.h
     src/device/controller/inputconvert/touchmanager.cpp
-    src/device/controller/inputconvert/touchinjectoradapter.h
-    src/device/controller/inputconvert/touchinjectoradapter.cpp
 )
 source_group(src/device FILES ${QSC_DEVICE_SOURCES})
 
@@ -119,6 +119,10 @@ set(QSC_DEVICEMANAGE_SOURCES
     src/devicemanage/devicemanage.cpp
     src/device/mouse/mouse.cpp
     src/device/mouse/mouse.h
+    src/device/mouse/cursorstate.h
+    src/device/mouse/cursorstate.cpp
+    src/device/mouse/mouseprotocol.h
+    src/device/mouse/mouseprotocol.cpp
 )
 source_group(src/devicemanage FILES ${QSC_DEVICEMANAGE_SOURCES})
 

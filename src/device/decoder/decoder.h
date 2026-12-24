@@ -12,11 +12,14 @@ extern "C"
 #include <functional>
 
 class VideoBuffer;
+class VideoFramePipelineTest;
 class Decoder : public QObject
 {
     Q_OBJECT
+    friend class VideoFramePipelineTest;
 public:
-    Decoder(std::function<void(int width, int height, uint8_t* dataY, uint8_t* dataU, uint8_t* dataV, int linesizeY, int linesizeU, int linesizeV)> onFrame, QObject *parent = Q_NULLPTR);
+    // 回调获得一个已 av_frame_ref 的帧引用，由回调负责 av_frame_free
+    Decoder(std::function<void(AVFrame *frame)> onFrame, QObject *parent = Q_NULLPTR);
     virtual ~Decoder();
 
     bool open();
@@ -44,7 +47,7 @@ private:
     VideoBuffer *m_vb = Q_NULLPTR;
     AVCodecContext *m_codecCtx = Q_NULLPTR;
     bool m_isCodecCtxOpen = false;
-    std::function<void(int, int, uint8_t*, uint8_t*, uint8_t*, int, int, int)> m_onFrame = Q_NULLPTR;
+    std::function<void(AVFrame *)> m_onFrame = Q_NULLPTR;
 
     // 硬件解码(D3D11VA)
     bool m_hwDecoding = false;

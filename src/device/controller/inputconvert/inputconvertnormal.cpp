@@ -104,8 +104,6 @@ void InputConvertNormal::activated(bool isActive)
     }
 }
 
-void InputConvertNormal::keyboard(void *pVoid) {}
-
 void InputConvertNormal::prepareToDelete()
 {
     sendTouchUpIfDown();

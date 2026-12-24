@@ -6,6 +6,8 @@
 
 void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const QKeyEvent *from)
 {
+    // 方向盘按键会更新 pressedNum / 延迟队列，按需唤醒 8ms 循环
+    ensureLoopTimerRunning();
     const int key = from->key();
     // 是否按下
     const bool keyPress = from->type() == QEvent::KeyPress;
@@ -50,10 +52,10 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
         if (QEvent::KeyPress == from->type()) {
             const QPointF clickPos = generatePos(m_ctrlSteerWheel.clickPos, 0.01, 3);
             m_keyPosMap[from->key()] = clickPos;
-            const auto h = m_touchInjector->begin(from->key(), clickPos);
+            const auto h = m_touchManager->begin(from->key(), clickPos);
             Q_UNUSED(h);
         } else if (QEvent::KeyRelease == from->type()) {
-            m_touchInjector->endByKey(from->key(), m_keyPosMap.value(from->key()));
+            m_touchManager->end(m_touchManager->handleForKey(from->key()), m_keyPosMap.value(from->key()));
         }
         return;
     }
@@ -157,16 +159,14 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
             //qDebug() << "steer move center";
             updatePosition(m_ctrlSteerWheel.centerPos);
             m_ctrlSteerWheel.delayData.path = generateBezierPath(m_ctrlSteerWheel.delayData.historyPoints);
-            getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
+            GameInputContext::getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
             return;
         }
 
         if (!m_ctrlSteerWheel.wheeling) {
             return;
         }
-        const int touchKeyID = m_touchInjector->idForKey(m_ctrlSteerWheel.touchKey);
-        m_touchInjector->upId(touchKeyID, m_ctrlSteerWheel.delayData.currentPos);
-        m_touchInjector->detachId(touchKeyID);
+        m_touchManager->end(m_touchManager->handleForKey(m_ctrlSteerWheel.touchKey), m_ctrlSteerWheel.delayData.currentPos);
         m_ctrlSteerWheel.wheeling = false;
         return;
     }
@@ -189,16 +189,15 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
             onStopMobaWheelTimer();
         }
 
-        const int id = m_touchInjector->attachIdForKey(m_ctrlSteerWheel.touchKey);
-        if (id < 0) {
-            return;
-        }
-        m_ctrlSteerWheel.wheeling = true;
-
         QPointF centerPos = node.data.steerWheel.centerPos;
         if (m_ctrlSteerWheel.simulateWheel && !m_ctrlSteerWheel.fixedStick) {
             centerPos = generatePos(node.data.steerWheel.centerPos, 0.025, 3);
         }
+        const auto h = m_touchManager->begin(m_ctrlSteerWheel.touchKey, centerPos);
+        if (!h.valid()) {
+            return;
+        }
+        m_ctrlSteerWheel.wheeling = true;
         m_ctrlSteerWheel.centerPos = centerPos;
 
         QPointF endPos = centerPos + offset;
@@ -212,10 +211,9 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
         m_ctrlSteerWheel.delayData.historyPoints.append(centerPos);
         updatePosition(endPos);
 
-        m_touchInjector->downId(id, centerPos);
         m_ctrlSteerWheel.delayData.currentPos = centerPos;
         m_ctrlSteerWheel.delayData.path = generateBezierPath(m_ctrlSteerWheel.delayData.historyPoints);
-        getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
+        GameInputContext::getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, false, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
     } else {
         bool slowEnd = true;
         if (boostKey) {
@@ -240,6 +238,6 @@ void InputConvertGame::processSteerWheel(const KeyMap::KeyMapNode &node, const Q
             return;
 
         m_ctrlSteerWheel.delayData.path = generateLinePath(startPos, endPos);
-        getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, slowEnd, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
+        GameInputContext::getDelayQueue(m_ctrlSteerWheel.delayData.queuePos, m_ctrlSteerWheel.delayData.queueTimer, slowEnd, 8, 0, frame, m_ctrlSteerWheel.delayData.path);
     }
 }

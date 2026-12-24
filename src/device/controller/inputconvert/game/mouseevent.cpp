@@ -7,10 +7,16 @@
 // 用它替代 m_frameSize，使鼠标手感与视频编码分辨率(max_size)彻底解耦：
 // 否则 max_size 从 3096 改到 1920 时，视角转动速度会变成 1.61 倍。
 
+bool InputConvertGame::needsRawMouseInput()
+{
+    // 与 rawMouseEvent 的生效条件保持一致
+    return m_gameMap && !m_pointerMode && m_keyMap.mouseMove();
+}
+
 void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
 {
 
-    if (!m_gameMap || m_pointerMode || !m_keyMap.isValidMouseMoveMap()) {
+    if (!m_gameMap || m_pointerMode || !m_keyMap.mouseMove()) {
         return;
     }
 
@@ -31,6 +37,7 @@ void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
     m_ctrlMouseMove.lastConvertPos = currentConvertPos;
     m_ctrlMouseMove.processedPos = currentConvertPos;
     m_ctrlMouseMove.waitClick = true;
+    ensureLoopTimerRunning();
 
     if (!m_ctrlMouseMove.needResetTouch) {
         if (currentConvertPos.x() <= 0) {
@@ -67,10 +74,10 @@ void InputConvertGame::rawMouseEvent(const int dx, const int dy, DWORD buttons)
         mouseMoveStartTouch(QPointF());
         m_ctrlMouseMove.waitClick = false;
         startMouseMoveTimer();
-        loopTimer->start();
+        ensureLoopTimerRunning();
         qDebug() << "超出边界，重置坐标";
 
-        const QPointF startPos = m_keyMap.getMouseMoveMap().data.mouseMove.startPos;
+        const QPointF startPos = m_keyMap.mouseMove()->startPos;
         m_ctrlMouseMove.leftBoundary = generateDouble(qBound(0.1, startPos.x() - 0.3, 0.9), qBound(0.1, startPos.x() - 0.25, 0.9));
         m_ctrlMouseMove.maxBoundary = generateDouble(0.9, 0.95);
         m_ctrlMouseMove.topBoundary = generateDouble(0.05, 0.1);
@@ -82,7 +89,6 @@ bool InputConvertGame::processMouseMove(const QMouseEvent *from)
     if (QEvent::MouseMove != from->type()) {
         return false;
     }
-    qDebug() << "normal mouse move from:" << from->localPos();
 #if defined(Q_OS_WIN32)
     return true;
 #endif

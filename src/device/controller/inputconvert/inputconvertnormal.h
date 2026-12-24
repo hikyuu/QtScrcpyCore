@@ -17,7 +17,6 @@ public:
 
      void rawMouseEvent(int dx, int dy, DWORD buttons) override;
      void activated(bool isActive) override;
-     void keyboard(void *pVoid) override;
      void prepareToDelete() override;
 private:
     AndroidMotioneventButtons convertMouseButtons(Qt::MouseButtons buttonState);

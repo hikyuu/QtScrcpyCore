@@ -10,137 +10,203 @@
 
 #include "keymap.h"
 
-KeyMap::KeyMap(QObject *parent) : QObject(parent) {}
+KeyMap::KeyMap() {}
 
-KeyMap::~KeyMap() {}
-
-void KeyMap::loadKeyMap(const QString &json)
+KeyMap::ScriptMetadata KeyMap::metadataFromRoot(const QJsonObject &root)
 {
-    QString errorString;
-    QJsonParseError jsonError;
-    QJsonDocument jsonDoc;
-    QJsonObject rootObj;
-    QPair<ActionType, int> switchKey;
+    ScriptMetadata metadata;
+    metadata.moba = root.value(QStringLiteral("moba")).toBool(false);
+    const QJsonValue packagesValue = root.value(QStringLiteral("packages"));
+    if (packagesValue.isArray()) {
+        const QJsonArray packages = packagesValue.toArray();
+        for (const QJsonValue &item : packages) {
+            if (item.isString()) {
+                metadata.packages.append(item.toString());
+            }
+        }
+    } else if (packagesValue.isString()) {
+        metadata.packages.append(packagesValue.toString());
+    }
+    return metadata;
+}
 
-    jsonDoc = QJsonDocument::fromJson(json.toUtf8(), &jsonError);
+KeyMap::ScriptMetadata KeyMap::parseMetadata(const QString &json)
+{
+    QJsonParseError jsonError;
+    const QJsonDocument jsonDoc = QJsonDocument::fromJson(json.toUtf8(), &jsonError);
+    if (jsonError.error != QJsonParseError::NoError || !jsonDoc.isObject()) {
+        return ScriptMetadata();
+    }
+    return metadataFromRoot(jsonDoc.object());
+}
+
+KeyMap::ParseResult KeyMap::parse(const QString &json)
+{
+    ParseResult result;
+    KeyMap parsed;
+    parsed.m_warnSink = &result.warnings;
+    if (!parsed.loadFromJson(json, result.error)) {
+        return result;
+    }
+    parsed.m_warnSink = nullptr;
+    result.ok = true;
+    result.keyMap = parsed;
+    qInfo() << "Script updated, current keymap mode:normal, Press ~ key to switch keymap mode";
+    return result;
+}
+
+bool KeyMap::loadFromJson(const QString &json, QString &error)
+{
+    QJsonParseError jsonError;
+    const QJsonDocument jsonDoc = QJsonDocument::fromJson(json.toUtf8(), &jsonError);
 
     if (jsonError.error != QJsonParseError::NoError) {
-        errorString = QString("json error: %1").arg(jsonError.errorString());
-        goto parseError;
+        error = QString("json error: %1").arg(jsonError.errorString());
+        return false;
     }
 
-    // switchKey
-    rootObj = jsonDoc.object();
+    const QJsonObject rootObj = jsonDoc.object();
+    m_metadata = metadataFromRoot(rootObj);
 
     if (!checkItemString(rootObj, "switchKey")) {
-        errorString = QString("json error: no find switchKey");
-        goto parseError;
+        error = QString("json error: no find switchKey");
+        return false;
     }
-
-    switchKey = getItemKey(rootObj, "switchKey");
-    if (switchKey.first == AT_INVALID) {
-        errorString = QString("json error: switchKey invalid");
-        goto parseError;
+    const QPair<ActionType, int> switchKeyValue = getItemKey(rootObj, "switchKey");
+    if (switchKeyValue.first == AT_INVALID) {
+        error = QString("json error: switchKey invalid");
+        return false;
     }
-
-    m_switchKey.type = switchKey.first;
-    m_switchKey.key = switchKey.second;
+    m_switchKey.type = switchKeyValue.first;
+    m_switchKey.key = switchKeyValue.second;
 
     if (checkItemBool(rootObj, "customMouseClick")) {
         m_customMouseClick = getItemBool(rootObj, "customMouseClick");
     }
-
     m_cursorStyle = checkItemString(rootObj, "cursor") ? getItemString(rootObj, "cursor").trimmed().toLower() : QString();
 
     // mouseMoveMap
     if (checkItemObject(rootObj, "mouseMoveMap")) {
-        QJsonObject mouseMoveMap = getItemObject(rootObj, "mouseMoveMap");
-        KeyMapNode keyMapNode;
-        keyMapNode.type = KMT_MOUSE_MOVE;
-
+        const QJsonObject mouseMoveMap = getItemObject(rootObj, "mouseMoveMap");
+        MouseMoveSettings settings;
         bool have_speedRatio = false;
 
         // General speedRatio (for backwards compatibility)
         if (checkItemDouble(mouseMoveMap, "speedRatio")) {
             float ratio = static_cast<float>(getItemDouble(mouseMoveMap, "speedRatio"));
-            keyMapNode.data.mouseMove.speedRatio.setX(ratio);
-            keyMapNode.data.mouseMove.speedRatio.setY(ratio / 2.25f); // Phone screens are often FHD+
+            settings.speedRatio.setX(ratio);
+            settings.speedRatio.setY(ratio / 2.25f); // Phone screens are often FHD+
             have_speedRatio = true;
         }
 
         // Individual X Ratio
         if (checkItemDouble(mouseMoveMap, "speedRatioX")) {
-            keyMapNode.data.mouseMove.speedRatio.setX(static_cast<float>(getItemDouble(mouseMoveMap, "speedRatioX")));
+            settings.speedRatio.setX(static_cast<float>(getItemDouble(mouseMoveMap, "speedRatioX")));
             have_speedRatio = true;
         }
 
         // Individual Y Ratio
         if (checkItemDouble(mouseMoveMap, "speedRatioY")) {
-            keyMapNode.data.mouseMove.speedRatio.setY(static_cast<float>(getItemDouble(mouseMoveMap, "speedRatioY")));
+            settings.speedRatio.setY(static_cast<float>(getItemDouble(mouseMoveMap, "speedRatioY")));
             have_speedRatio = true;
         }
 
         if (!have_speedRatio) {
-            errorString = QString("json error: speedRatio setting is missing in mouseMoveMap!");
-            goto parseError;
+            error = QString("json error: speedRatio setting is missing in mouseMoveMap!");
+            return false;
         }
 
         // Sanity check: No ratio must be lower than 0.001
-        if ((keyMapNode.data.mouseMove.speedRatio.x() < 0.001f) || (keyMapNode.data.mouseMove.speedRatio.x() < 0.001f)) {
-            errorString = QString("json error: Minimum speedRatio is 0.001");
-            goto parseError;
+        if ((settings.speedRatio.x() < 0.001f) || (settings.speedRatio.y() < 0.001f)) {
+            error = QString("json error: Minimum speedRatio is 0.001");
+            return false;
         }
 
         if (!checkItemObject(mouseMoveMap, "startPos")) {
-            errorString = QString("json error: mouseMoveMap on find startPos");
-            goto parseError;
+            error = QString("json error: mouseMoveMap on find startPos");
+            return false;
         }
-        QJsonObject startPos = mouseMoveMap.value("startPos").toObject();
+        const QJsonObject startPos = mouseMoveMap.value("startPos").toObject();
         if (checkItemDouble(startPos, "x")) {
-            keyMapNode.data.mouseMove.startPos.setX(getItemDouble(startPos, "x"));
+            settings.startPos.setX(getItemDouble(startPos, "x"));
         }
         if (checkItemDouble(startPos, "y")) {
-            keyMapNode.data.mouseMove.startPos.setY(getItemDouble(startPos, "y"));
+            settings.startPos.setY(getItemDouble(startPos, "y"));
         }
 
+        m_mouseMove = settings;
+        m_hasMouseMove = true;
         qDebug() << "mouseMoveMap loaded, success!";
-        m_idxMouseMove = m_keyMapNodes.size();
-        //        qDebug()<<"重新加载keymap数量" << m_keyMapNodes.size();
-        m_keyMapNodes.push_back(keyMapNode);
     }
 
     // keyMapNodes
     if (rootObj.contains("keyMapNodes") && rootObj.value("keyMapNodes").isArray()) {
-        QJsonArray keyMapNodes = rootObj.value("keyMapNodes").toArray();
-        QJsonObject node;
-        int size = keyMapNodes.size();
+        const QJsonArray keyMapNodes = rootObj.value("keyMapNodes").toArray();
+        const int size = keyMapNodes.size();
         for (int i = 0; i < size; i++) {
             if (!keyMapNodes.at(i).isObject()) {
-                errorString = QString("json error: keyMapNodes node must be json object");
-                goto parseError;
+                error = QString("json error: keyMapNodes node must be json object");
+                return false;
             }
-            node = keyMapNodes.at(i).toObject();
+            const QJsonObject node = keyMapNodes.at(i).toObject();
             if (!node.contains("type") || !node.value("type").isString()) {
-                errorString = QString("json error: keyMapNodes no find node type");
-                goto parseError;
+                error = QString("json error: keyMapNodes no find node type");
+                return false;
             }
             KeyMapNode keyMapNode{};
             setKeyMapNode(node, keyMapNode, false);
-            if (keyMapNode.type != KMT_INVALID) {
-                m_keyMapNodes.push_back(keyMapNode);
+            if (keyMapNode.type == KMT_INVALID) {
+                continue;
+            }
+            m_nodes.push_back(keyMapNode);
+            switch (keyMapNode.type) {
+            case KMT_STEER_WHEEL: {
+                SteerWheelSettings settings;
+                settings.centerPos = keyMapNode.data.steerWheel.centerPos;
+                settings.scaleRatio = keyMapNode.data.steerWheel.scaleRatio;
+                settings.simulateWheel = keyMapNode.data.steerWheel.simulateWheel;
+                settings.keepMove = keyMapNode.data.steerWheel.keepMove;
+                settings.fixedStick = keyMapNode.data.steerWheel.fixedStick;
+                m_steerWheel = settings;
+                m_hasSteerWheel = true;
+            } break;
+            case KMT_MOBA_WHEEL: {
+                MobaWheelSettings settings;
+                settings.keyNode = keyMapNode.data.mobaWheel.keyNode;
+                settings.cancelSkill = keyMapNode.data.mobaWheel.cancelSkill;
+                settings.releaseKey = keyMapNode.data.mobaWheel.releaseKey;
+                settings.latchKey = keyMapNode.data.mobaWheel.latchKey;
+                settings.centerPos = keyMapNode.data.mobaWheel.centerPos;
+                settings.wheelPos = keyMapNode.data.mobaWheel.wheelPos;
+                settings.speedRatio = keyMapNode.data.mobaWheel.speedRatio;
+                settings.skillOffset = keyMapNode.data.mobaWheel.skillOffset;
+                settings.mouseMode = keyMapNode.data.mobaWheel.mouseMode;
+                settings.directionCombineDelayMs = keyMapNode.data.mobaWheel.directionCombineDelayMs;
+                m_mobaWheel = settings;
+                m_hasMobaWheel = true;
+            } break;
+            case KMT_MOBA_ATTACK: {
+                MobaAttackSettings settings;
+                settings.keyNode = keyMapNode.data.mobaAttack.keyNode;
+                settings.directionKey = keyMapNode.data.mobaAttack.directionKey;
+                settings.attackPos = keyMapNode.data.mobaAttack.attackPos;
+                settings.minionPos = keyMapNode.data.mobaAttack.minionPos;
+                settings.towerPos = keyMapNode.data.mobaAttack.towerPos;
+                settings.rate = keyMapNode.data.mobaAttack.rate;
+                settings.skillRatio = keyMapNode.data.mobaAttack.skillRatio;
+                m_mobaAttack = settings;
+                m_hasMobaAttack = true;
+            } break;
+            default:
+                break;
             }
         }
     }
-    // this must be called after m_keyMapNodes is stable
+    // reverse map must be built once m_nodes is stable
     makeReverseMap();
-    qInfo() << "Script updated, current keymap mode:normal, Press ~ key to switch keymap mode";
-
-parseError:
-    if (!errorString.isEmpty()) {
-        qWarning() << errorString;
-    }
-    return;
+    return true;
 }
+
 void KeyMap::setKeyMapNode(const QJsonObject &node, KeyMapNode &keyMapNode, const QString &dualMode)
 {
     KeyMap::KeyMapType type = getItemKeyMapType(node, "type");
@@ -185,19 +251,19 @@ void KeyMap::setKeyMapNode(const QJsonObject &node, KeyMapNode &keyMapNode, cons
         setMobaAttackMapNode(keyMapNode, node, type);
     } break;
     default:
-        qWarning() << "json error: keyMapNodes invalid node type:" << node.value("type").toString();
+        warn() << "json error: keyMapNodes invalid node type:" << node.value("type").toString();
     }
 }
 
 void KeyMap::setPressReleaseMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObject &node, KeyMap::KeyMapType type, const QString &dualMode)
 {
     if (!checkForPressRelease(node)) {
-        qWarning() << "json error: keyMapNodes node format error" << node;
+        warn() << "json error: keyMapNodes node format error" << node;
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -214,22 +280,22 @@ void KeyMap::setPressReleaseMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonO
 void KeyMap::setDualModeMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMap::KeyMapType &type)
 {
     if (!checkForDualMode(node)) {
-        qWarning() << "json error: keyMapNodes node format error" << node;
+        warn() << "json error: keyMapNodes node format error" << node;
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     QJsonObject accurateNode = node.value("accurate").toObject();
     if (!accurateNode.contains("type") || !accurateNode.value("type").isString()) {
-        qWarning() << "json error: DualModeKeyMapNode accurateNode have not find node type";
+        warn() << "json error: DualModeKeyMapNode accurateNode have not find node type";
         return;
     }
     QJsonObject mouse = node.value("mouse").toObject();
     if (!accurateNode.contains("type") || !accurateNode.value("type").isString()) {
-        qWarning() << "json error: DualModeKeyMapNode mouse have not find node type";
+        warn() << "json error: DualModeKeyMapNode mouse have not find node type";
         return;
     }
     accurateNode.insert("key", node.value("key"));
@@ -244,12 +310,12 @@ void KeyMap::setDualModeMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObjec
 void KeyMap::setRotaryTableMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMapType &type, const QString dualMode)
 {
     if (!checkForRotaryTable(node)) {
-        qWarning() << "json error: KMT_ROTARY_TABLE keyMapNodes node format error" << node;
+        warn() << "json error: KMT_ROTARY_TABLE keyMapNodes node format error" << node;
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -287,13 +353,13 @@ void KeyMap::setAndroidKeyMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
 {
     // safe check
     if (!checkForAndroidKey(node)) {
-        qWarning() << "json error: KMT_ANDROID_KEY keyMapNodes node format error" << node;
+        warn() << "json error: KMT_ANDROID_KEY keyMapNodes node format error" << node;
         return;
     }
 
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -308,13 +374,13 @@ void KeyMap::setDragMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, con
 {
     // safe check
     if (!checkForDrag(node)) {
-        qWarning() << "json error: KMT_DRAG keyMapNodes node format error";
+        warn() << "json error: KMT_DRAG keyMapNodes node format error";
         return;
     }
 
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -329,7 +395,7 @@ void KeyMap::setSteerWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
 {
     // safe check
     if (!checkForSteerWhell(node)) {
-        qWarning() << "json error: KMT_STEER_WHEEL keyMapNodes node format error";
+        warn() << "json error: KMT_STEER_WHEEL keyMapNodes node format error";
         return;
     }
     QPair<ActionType, int> leftKey = getItemKey(node, "leftKey");
@@ -338,19 +404,19 @@ void KeyMap::setSteerWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
     QPair<ActionType, int> downKey = getItemKey(node, "downKey");
 
     if (leftKey.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("leftKey").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("leftKey").toString();
         return;
     }
     if (rightKey.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("rightKey").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("rightKey").toString();
         return;
     }
     if (upKey.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("upKey").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("upKey").toString();
         return;
     }
     if (downKey.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("downKey").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("downKey").toString();
         return;
     }
 
@@ -370,7 +436,7 @@ void KeyMap::setSteerWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
     if (checkItemString(node, "fixedKey")) {
         QPair<ActionType, int> fixedKey = getItemKey(node, "fixedKey");
         if (fixedKey.first == AT_INVALID) {
-            qWarning() << "json error: keyMapNodes fixedKey invalid: " << node.value("fixedKey").toString();
+            warn() << "json error: keyMapNodes fixedKey invalid: " << node.value("fixedKey").toString();
         }
         keyMapNode.data.steerWheel.fixedKey = { fixedKey.first, fixedKey.second };
     }
@@ -391,25 +457,23 @@ void KeyMap::setSteerWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
 
     setSteerWheelSwitchMode(node, keyMapNode);
     setBoost(node, keyMapNode);
-
-    m_idxSteerWheel = m_keyMapNodes.size();
 }
 void KeyMap::setClickMultiMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMapType &type, const QString &dualMode)
 {
     if (!checkForClickMulti(node)) {
-        qWarning() << "json error: KMT_CLICK_MULTI keyMapNodes node format error";
+        warn() << "json error: KMT_CLICK_MULTI keyMapNodes node format error";
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     QJsonObject clickNode;
     QJsonArray clickNodes = node.value("clickNodes").toArray();
 
     if (clickNodes.size() >= MAX_DELAY_CLICK_NODES) {
-        qInfo() << "clickNodes too much, up to " << MAX_DELAY_CLICK_NODES;
+        warn() << "clickNodes too much, up to " << MAX_DELAY_CLICK_NODES;
         return;
     }
     keyMapNode.data.clickMulti.pressTime = 0;
@@ -439,13 +503,13 @@ void KeyMap::setClickMultiMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
 void KeyMap::setClickTwiceMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMapType &type, const QString &dualMode)
 {
     if (!checkForClickTwice(node)) {
-        qWarning() << "json error: KMT_CLICK_TWICE keyMapNodes node format error";
+        warn() << "json error: KMT_CLICK_TWICE keyMapNodes node format error";
         return;
     }
 
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -460,12 +524,12 @@ void KeyMap::setClickTwiceMapNode(KeyMapNode &keyMapNode, const QJsonObject &nod
 void KeyMap::setClickMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMapType &type, const QString &dualMode)
 {
     if (!checkForClick(node)) {
-        qWarning() << "json error: KMT_CLICK keyMapNodes node format error";
+        warn() << "json error: KMT_CLICK keyMapNodes node format error";
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: KMT_CLICK keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: KMT_CLICK keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -485,7 +549,7 @@ void KeyMap::setClickMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, co
             modifier = Qt::AltModifier;
             break;
         default:
-            qWarning() << "json error: key:" << QKeySequence(key.second).toString() << "modifier invalid:" << QKeySequence(modifierKey.second).toString();
+            warn() << "json error: key:" << QKeySequence(key.second).toString() << "modifier invalid:" << QKeySequence(modifierKey.second).toString();
             return;
         }
 
@@ -535,25 +599,25 @@ void KeyMap::setBoost(const QJsonObject &node, KeyMap::KeyMapNode &keyMapNode)
     if (checkItemObject(node, "boost")) {
         QJsonObject boost = node.value("boost").toObject();
         if (!boost.contains("type") || !boost.value("type").isString()) {
-            qWarning() << "json error: boost no find node type";
+            warn() << "json error: boost no find node type";
             return;
         }
         KeyMap::KeyMapType type = getItemKeyMapType(boost, "type");
         if (KeyMap::KMT_CLICK != type) {
-            qWarning() << "json error: boost just support KMT_CLICK";
+            warn() << "json error: boost just support KMT_CLICK";
             return;
         }
         if (!checkItemString(boost, "key")) {
-            qWarning() << "json error: boost node key format error";
+            warn() << "json error: boost node key format error";
             return;
         }
         QPair<ActionType, int> key = getItemKey(boost, "key");
         if (key.first == AT_INVALID) {
-            qWarning() << QString("json error: boost node invalid key: %1").arg(boost.value("key").toString());
+            warn() << QString("json error: boost node invalid key: %1").arg(boost.value("key").toString());
             return;
         }
         if (!checkItemDouble(boost, "extendOffset")) {
-            qWarning() << "json error: boost node extendOffset format error";
+            warn() << "json error: boost node extendOffset format error";
             return;
         }
         keyMapNode.data.steerWheel.boost.type = key.first;
@@ -568,23 +632,23 @@ void KeyMap::setSteerWheelSwitchMode(const QJsonObject &node, KeyMap::KeyMapNode
         return;
     QPair<ActionType, int> switchKey = getItemKey(node, "switchKey");
     if (switchKey.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("switchKey").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("switchKey").toString();
         return;
     }
     if (!checkItemPos(node, "leftClickPos")) {
-        qWarning() << "json error: keyMapNodes has error: " << "leftClickPos";
+        warn() << "json error: keyMapNodes has error: " << "leftClickPos";
         return;
     }
     if (!checkItemPos(node, "rightClickPos")) {
-        qWarning() << "json error: keyMapNodes has error: " << "rightClickPos";
+        warn() << "json error: keyMapNodes has error: " << "rightClickPos";
         return;
     }
     if (!checkItemPos(node, "upClickPos")) {
-        qWarning() << "json error: keyMapNodes has error: " << "upClickPos";
+        warn() << "json error: keyMapNodes has error: " << "upClickPos";
         return;
     }
     if (!checkItemPos(node, "downClickPos")) {
-        qWarning() << "json error: keyMapNodes has error: " << "downClickPos";
+        warn() << "json error: keyMapNodes has error: " << "downClickPos";
         return;
     }
     keyMapNode.data.steerWheel.left.pos = getItemPos(node, "leftClickPos");
@@ -594,156 +658,161 @@ void KeyMap::setSteerWheelSwitchMode(const QJsonObject &node, KeyMap::KeyMapNode
     keyMapNode.data.steerWheel.switchKey = { switchKey.first, switchKey.second };
 }
 
-const KeyMap::KeyMapNode &KeyMap::getKeyMapNode(int key)
+KeyMap::KeyNode KeyMap::switchKey() const
 {
-    auto p = m_rmapKey.value(key, &m_invalidNode);
-    if (p == &m_invalidNode) {
-        return *m_rmapMouse.value(key, &m_invalidNode);
+    return m_switchKey;
+}
+
+bool KeyMap::customMouseClick() const
+{
+    return m_customMouseClick;
+}
+
+QString KeyMap::cursorStyle() const
+{
+    return m_cursorStyle;
+}
+
+const KeyMap::MouseMoveSettings *KeyMap::mouseMove() const
+{
+    return m_hasMouseMove ? &m_mouseMove : nullptr;
+}
+
+const KeyMap::SteerWheelSettings *KeyMap::steerWheel() const
+{
+    return m_hasSteerWheel ? &m_steerWheel : nullptr;
+}
+
+const KeyMap::MobaWheelSettings *KeyMap::mobaWheel() const
+{
+    return m_hasMobaWheel ? &m_mobaWheel : nullptr;
+}
+
+const KeyMap::MobaAttackSettings *KeyMap::mobaAttack() const
+{
+    return m_hasMobaAttack ? &m_mobaAttack : nullptr;
+}
+
+bool KeyMap::moba() const
+{
+    return m_metadata.moba || m_hasMobaWheel || m_hasMobaAttack;
+}
+
+const QStringList &KeyMap::packages() const
+{
+    return m_metadata.packages;
+}
+
+const KeyMap::KeyMapNode *KeyMap::nodeForKey(int key) const
+{
+    const int index = m_rmapKey.value(key, -1);
+    return index >= 0 ? &m_nodes.at(index) : nullptr;
+}
+
+const KeyMap::KeyMapNode *KeyMap::nodeForMouseButton(int button) const
+{
+    const int index = m_rmapMouse.value(button, -1);
+    return index >= 0 ? &m_nodes.at(index) : nullptr;
+}
+
+const KeyMap::KeyMapNode *KeyMap::bindingForKey(int key, Qt::KeyboardModifiers modifiers) const
+{
+    if (key == Qt::Key_Control || key == Qt::Key_Shift || key == Qt::Key_Alt) {
+        return nodeForKey(key);
     }
-    return *p;
-}
-
-KeyMap::KeyMapNode KeyMap::getKeyMapNodeKey(int key)
-{
-    return *m_rmapKey.value(key, &m_invalidNode);
-}
-
-const KeyMap::KeyMapNode &KeyMap::getKeyMapNodeMouse(int key)
-{
-    return *m_rmapMouse.value(key, &m_invalidNode);
-}
-
-bool KeyMap::isSwitchOnKeyboard()
-{
-    return m_switchKey.type == AT_KEY;
-}
-
-int KeyMap::getSwitchKey()
-{
-    return m_switchKey.key;
-}
-
-const KeyMap::KeyMapNode &KeyMap::getMouseMoveMap()
-{
-    return m_keyMapNodes[m_idxMouseMove];
-}
-
-const KeyMap::KeyMapNode &KeyMap::getSteerWheelMap()
-{
-    return m_keyMapNodes[m_idxSteerWheel];
-}
-
-const KeyMap::KeyMapNode &KeyMap::getMobaWheelMap()
-{
-    return m_keyMapNodes[m_idxMobaWheel];
-}
-
-bool KeyMap::isValidMouseMoveMap()
-{
-    return m_idxMouseMove != -1;
-}
-
-bool KeyMap::isValidSteerWheelMap()
-{
-    return m_idxSteerWheel != -1;
-}
-
-bool KeyMap::isValidMobaWheel()
-{
-    return m_idxMobaWheel != -1;
-}
-
-bool KeyMap::isValidMobaAttack()
-{
-    for (const auto &node : m_keyMapNodes) {
-        if (node.type == KMT_MOBA_ATTACK) {
-            return true;
+    if (modifiers & Qt::ControlModifier) {
+        if (const KeyMapNode *node = nodeForKey(key + Qt::ControlModifier)) {
+            return node;
         }
     }
-    return false;
+    if (modifiers & Qt::ShiftModifier) {
+        if (const KeyMapNode *node = nodeForKey(key + Qt::ShiftModifier)) {
+            return node;
+        }
+    }
+    if (modifiers & Qt::AltModifier) {
+        if (const KeyMapNode *node = nodeForKey(key + Qt::AltModifier)) {
+            return node;
+        }
+    }
+    return nodeForKey(key);
+}
+
+QVector<const KeyMap::KeyMapNode *> KeyMap::nodesOfType(KeyMapType type) const
+{
+    QVector<const KeyMapNode *> filtered;
+    for (const KeyMapNode &node : m_nodes) {
+        if (node.type == type) {
+            filtered.append(&node);
+        }
+    }
+    return filtered;
 }
 
 void KeyMap::makeReverseMap()
 {
     m_rmapKey.clear();
     m_rmapMouse.clear();
-    for (auto &node : m_keyMapNodes) {
+    for (int i = 0; i < m_nodes.size(); ++i) {
+        const KeyMapNode &node = m_nodes.at(i);
+        const auto insertKey = [this, i](const KeyNode &keyNode) {
+            QMultiHash<int, int> &map = keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
+            map.insert(keyNode.key, i);
+        };
         switch (node.type) {
         case KMT_CLICK: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.click.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.click.keyNode.key, &node);
+            insertKey(node.data.click.keyNode);
         } break;
         case KMT_CLICK_TWICE: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.clickTwice.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.clickTwice.keyNode.key, &node);
+            insertKey(node.data.clickTwice.keyNode);
         } break;
         case KMT_CLICK_MULTI: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.clickMulti.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.clickMulti.keyNode.key, &node);
+            insertKey(node.data.clickMulti.keyNode);
         } break;
         case KMT_STEER_WHEEL: {
-            QMultiHash<int, KeyMapNode *> &ml = node.data.steerWheel.left.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            ml.insert(node.data.steerWheel.left.key, &node);
-            QMultiHash<int, KeyMapNode *> &mr = node.data.steerWheel.right.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            mr.insert(node.data.steerWheel.right.key, &node);
-            QMultiHash<int, KeyMapNode *> &mu = node.data.steerWheel.up.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            mu.insert(node.data.steerWheel.up.key, &node);
-            QMultiHash<int, KeyMapNode *> &md = node.data.steerWheel.down.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            md.insert(node.data.steerWheel.down.key, &node);
-            QMultiHash<int, KeyMapNode *> &mc = node.data.steerWheel.switchKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            mc.insert(node.data.steerWheel.switchKey.key, &node);
-            QMultiHash<int, KeyMapNode *> &mf = node.data.steerWheel.fixedKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            mf.insert(node.data.steerWheel.fixedKey.key, &node);
-            QMultiHash<int, KeyMapNode *> &mb = node.data.steerWheel.boost.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            mb.insert(node.data.steerWheel.boost.key, &node);
+            insertKey(node.data.steerWheel.left);
+            insertKey(node.data.steerWheel.right);
+            insertKey(node.data.steerWheel.up);
+            insertKey(node.data.steerWheel.down);
+            insertKey(node.data.steerWheel.switchKey);
+            insertKey(node.data.steerWheel.fixedKey);
+            insertKey(node.data.steerWheel.boost);
         } break;
         case KMT_DRAG: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.drag.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.drag.keyNode.key, &node);
+            insertKey(node.data.drag.keyNode);
         } break;
         case KMT_ANDROID_KEY: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.androidKey.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.androidKey.keyNode.key, &node);
+            insertKey(node.data.androidKey.keyNode);
         } break;
         case KMT_ROTARY_TABLE: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.rotaryTable.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.rotaryTable.keyNode.key, &node);
+            insertKey(node.data.rotaryTable.keyNode);
         } break;
         case KMT_DUAL_MODE: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.dualMode.accurate.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.dualMode.accurate.key, &node);
+            insertKey(node.data.dualMode.accurate);
         } break;
         case KMT_PRESS_RELEASE: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.pressRelease.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.pressRelease.keyNode.key, &node);
+            insertKey(node.data.pressRelease.keyNode);
         } break;
         case KMT_MOBA_WHEEL: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.mobaWheel.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.mobaWheel.keyNode.key, &node);
-            QMultiHash<int, KeyMapNode *> &mc = node.data.mobaWheel.cancelSkill.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.mobaWheel.cancelSkill.key, &node);
+            insertKey(node.data.mobaWheel.keyNode);
+            insertKey(node.data.mobaWheel.cancelSkill);
             if (node.data.mobaWheel.mouseMode == MobaWheelMouseMode::Toggle) {
                 if (node.data.mobaWheel.releaseKey.type != AT_INVALID) {
-                    QMultiHash<int, KeyMapNode *> &mr = node.data.mobaWheel.releaseKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-                    mr.insert(node.data.mobaWheel.releaseKey.key, &node);
+                    insertKey(node.data.mobaWheel.releaseKey);
                 }
                 if (node.data.mobaWheel.latchKey.type != AT_INVALID) {
-                    QMultiHash<int, KeyMapNode *> &ml = node.data.mobaWheel.latchKey.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-                    ml.insert(node.data.mobaWheel.latchKey.key, &node);
+                    insertKey(node.data.mobaWheel.latchKey);
                 }
             }
         } break;
         case KMT_MOBA_SKILL: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.mobaSkill.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.mobaSkill.keyNode.key, &node);
+            insertKey(node.data.mobaSkill.keyNode);
         } break;
         case KMT_BURST_CLICK: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.burstClick.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.burstClick.keyNode.key, &node);
+            insertKey(node.data.burstClick.keyNode);
         } break;
         case KMT_MOBA_ATTACK: {
-            QMultiHash<int, KeyMapNode *> &m = node.data.mobaAttack.keyNode.type == AT_KEY ? m_rmapKey : m_rmapMouse;
-            m.insert(node.data.mobaAttack.keyNode.key, &node);
+            insertKey(node.data.mobaAttack.keyNode);
         } break;
         default:
             break;
@@ -836,7 +905,7 @@ bool KeyMap::checkForClickMulti(const QJsonObject &node)
     bool ret = true;
 
     if (!node.contains("clickNodes") || !node.value("clickNodes").isArray()) {
-        qWarning("json error: no find clickNodes");
+        warn() << "json error: no find clickNodes";
         return false;
     }
 
@@ -844,13 +913,13 @@ bool KeyMap::checkForClickMulti(const QJsonObject &node)
     QJsonObject clickNode;
     int size = clickNodes.size();
     if (0 == size) {
-        qWarning("json error: clickNodes is empty");
+        warn() << "json error: clickNodes is empty";
         return false;
     }
 
     for (int i = 0; i < size; i++) {
         if (!clickNodes.at(i).isObject()) {
-            qWarning("json error: clickNodes node must be json object");
+            warn() << "json error: clickNodes node must be json object";
             ret = false;
             break;
         }
@@ -927,7 +996,7 @@ bool KeyMap::checkForMobaWheel(const QJsonObject &node)
 void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMapType &type)
 {
     if (!checkForMobaWheel(node)) {
-        qWarning() << "json error: KMT_MOBA_WHEEL keyMapNodes node format error";
+        warn() << "json error: KMT_MOBA_WHEEL keyMapNodes node format error";
         return;
     }
     const bool hasKey = checkItemString(node, "key");
@@ -935,13 +1004,13 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
     if (hasKey) {
         key = getItemKey(node, "key");
         if (key.first == AT_INVALID) {
-            qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+            warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
             return;
         }
     }
     QPair<ActionType, int> skillCancelKey = getItemKey(node, "skillCancelKey");
     if (skillCancelKey.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid skillCancelKey: " << node.value("skillCancelKey").toString();
+        warn() << "json error: keyMapNodes node invalid skillCancelKey: " << node.value("skillCancelKey").toString();
         return;
     }
 
@@ -964,13 +1033,13 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
         if (mode == "toggle") {
             keyMapNode.data.mobaWheel.mouseMode = MobaWheelMouseMode::Toggle;
         } else if (mode != "hold") {
-            qWarning() << "json error: KMT_MOBA_WHEEL invalid mouseControlMode:" << mode << ", fallback to hold";
+            warn() << "json error: KMT_MOBA_WHEEL invalid mouseControlMode:" << mode << ", fallback to hold";
         }
     }
     if (checkItemString(node, "releaseKey")) {
         QPair<ActionType, int> releaseKey = getItemKey(node, "releaseKey");
         if (releaseKey.first == AT_INVALID) {
-            qWarning() << "json error: KMT_MOBA_WHEEL invalid releaseKey:" << node.value("releaseKey").toString();
+            warn() << "json error: KMT_MOBA_WHEEL invalid releaseKey:" << node.value("releaseKey").toString();
         } else {
             keyMapNode.data.mobaWheel.releaseKey.type = releaseKey.first;
             keyMapNode.data.mobaWheel.releaseKey.key = releaseKey.second;
@@ -982,7 +1051,7 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
     if (checkItemString(node, "latchKey")) {
         QPair<ActionType, int> latchKey = getItemKey(node, "latchKey");
         if (latchKey.first == AT_INVALID) {
-            qWarning() << "json error: KMT_MOBA_WHEEL invalid latchKey:" << node.value("latchKey").toString()
+            warn() << "json error: KMT_MOBA_WHEEL invalid latchKey:" << node.value("latchKey").toString()
                        << ", fallback to Key_A";
         } else {
             keyMapNode.data.mobaWheel.latchKey.type = latchKey.first;
@@ -996,22 +1065,20 @@ void KeyMap::setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node
         if (delay >= 0) {
             keyMapNode.data.mobaWheel.directionCombineDelayMs = delay;
         } else {
-            qWarning() << "json error: KMT_MOBA_WHEEL invalid directionCombineDelay:" << delay;
+            warn() << "json error: KMT_MOBA_WHEEL invalid directionCombineDelay:" << delay;
         }
     }
-
-    m_idxMobaWheel = m_keyMapNodes.size();
 }
 
 void KeyMap::setMobaSkillMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObject &node, KeyMap::KeyMapType type)
 {
     if (!checkForMobaSkill(node)) {
-        qWarning() << "json error: KMT_MOBA_SKILL keyMapNodes node format error";
+        warn() << "json error: KMT_MOBA_SKILL keyMapNodes node format error";
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -1039,12 +1106,12 @@ bool KeyMap::checkForMobaSkill(const QJsonObject &node)
 void KeyMap::setBurstClickMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObject &node, KeyMap::KeyMapType type)
 {
     if (!checkForBurstClick(node)) {
-        qWarning() << "json error: KMT_BURST_CLICK keyMapNodes node format error";
+        warn() << "json error: KMT_BURST_CLICK keyMapNodes node format error";
         return;
     }
     QPair<ActionType, int> key = getItemKey(node, "key");
     if (key.first == AT_INVALID) {
-        qWarning() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
+        warn() << "json error: keyMapNodes node invalid key: " << node.value("key").toString();
         return;
     }
     keyMapNode.type = type;
@@ -1062,7 +1129,7 @@ bool KeyMap::checkForBurstClick(const QJsonObject &node)
 void KeyMap::setMobaAttackMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObject &node, KeyMap::KeyMapType type)
 {
     if (!checkForMobaAttack(node)) {
-        qWarning() << "json error: KMT_MOBA_ATTACK keyMapNodes node format error";
+        warn() << "json error: KMT_MOBA_ATTACK keyMapNodes node format error";
         return;
     }
     // 普攻键默认鼠标左键，允许 JSON 用 key 覆盖
@@ -1070,7 +1137,7 @@ void KeyMap::setMobaAttackMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObj
     if (checkItemString(node, "key")) {
         key = getItemKey(node, "key");
         if (key.first == AT_INVALID) {
-            qWarning() << "json error: KMT_MOBA_ATTACK invalid key:" << node.value("key").toString();
+            warn() << "json error: KMT_MOBA_ATTACK invalid key:" << node.value("key").toString();
             return;
         }
     }
@@ -1089,7 +1156,7 @@ void KeyMap::setMobaAttackMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObj
         if (rate > 0) {
             keyMapNode.data.mobaAttack.rate = rate;
         } else {
-            qWarning() << "json error: KMT_MOBA_ATTACK invalid rate:" << rate << ", fallback to 10";
+            warn() << "json error: KMT_MOBA_ATTACK invalid rate:" << rate << ", fallback to 10";
         }
     }
     // 方位映射灵敏度兼容 attackRatio / speedRatio / skillRatio 三种字段名
@@ -1102,7 +1169,7 @@ void KeyMap::setMobaAttackMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObj
         keyMapNode.data.mobaAttack.skillRatio = getItemDouble(node, "skillRatio");
     }
     if (keyMapNode.data.mobaAttack.skillRatio <= 0) {
-        qWarning() << "json error: KMT_MOBA_ATTACK invalid ratio:" << keyMapNode.data.mobaAttack.skillRatio << ", fallback to 3.3";
+        warn() << "json error: KMT_MOBA_ATTACK invalid ratio:" << keyMapNode.data.mobaAttack.skillRatio << ", fallback to 3.3";
         keyMapNode.data.mobaAttack.skillRatio = 3.3;
     }
     // 方位映射键缺省 Space，按住时普攻按鼠标方向释放，松开即抬起普攻
@@ -1119,7 +1186,7 @@ void KeyMap::setMobaAttackMapNode(KeyMap::KeyMapNode &keyMapNode, const QJsonObj
     if (!directionKeyName.isEmpty()) {
         const QPair<ActionType, int> directionKey = getItemKey(node, directionKeyName);
         if (directionKey.first != AT_KEY) {
-            qWarning() << "json error: KMT_MOBA_ATTACK invalid" << directionKeyName << ":" << node.value(directionKeyName).toString();
+            warn() << "json error: KMT_MOBA_ATTACK invalid" << directionKeyName << ":" << node.value(directionKeyName).toString();
         } else {
             keyMapNode.data.mobaAttack.directionKey.type = directionKey.first;
             keyMapNode.data.mobaAttack.directionKey.key = directionKey.second;
@@ -1132,25 +1199,4 @@ bool KeyMap::checkForMobaAttack(const QJsonObject &node)
 {
     return (checkItemPos(node, "attackPos") || checkItemPos(node, "pos")) && checkItemPos(node, "minionPos")
            && checkItemPos(node, "towerPos");
-}
-
-bool KeyMap::getCustomMouseClick() const
-{
-    return m_customMouseClick;
-}
-
-QString KeyMap::getCursorStyle() const
-{
-    return m_cursorStyle;
-}
-
-QList<KeyMap::KeyMapNode> KeyMap::getKeyMapNodeByType(KeyMapType type)
-{
-    QList<KeyMap::KeyMapNode> filtered;
-    for (const KeyMap::KeyMapNode &x : m_keyMapNodes) {
-        if (x.type == type) {
-            filtered.append(x);
-        }
-    }
-    return filtered;
 }

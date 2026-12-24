@@ -3,13 +3,31 @@
 #include <QPointer>
 #include <QStringList>
 
+#include <memory>
+
 #include "QtScrcpyCoreDef.h"
 #ifdef Q_OS_WIN32
 #include "../util/winutils.h"
 #endif
 
+class KeyMap;
+
 namespace qsc
 {
+    // 一帧 YUV 数据的只读引用：owner 持有底层 AVFrame 的引用计数，
+    // 观察者可拷贝 owner 把帧交给其他线程读取，释放最后一个 owner 后底层缓冲才会回收。
+    struct VideoFrame
+    {
+        int width = 0;
+        int height = 0;
+        const uint8_t *dataY = nullptr;
+        const uint8_t *dataU = nullptr;
+        const uint8_t *dataV = nullptr;
+        int linesizeY = 0;
+        int linesizeU = 0;
+        int linesizeV = 0;
+        std::shared_ptr<void> owner;
+    };
 
     class DeviceObserver
     {
@@ -18,16 +36,9 @@ namespace qsc
         virtual ~DeviceObserver() {}
 
     public:
-        virtual void onFrame(int width, int height, uint8_t *dataY, uint8_t *dataU, uint8_t *dataV, int linesizeY, int linesizeU, int linesizeV)
+        virtual void onFrame(const VideoFrame &frame)
         {
-            Q_UNUSED(width);
-            Q_UNUSED(height);
-            Q_UNUSED(dataY);
-            Q_UNUSED(dataU);
-            Q_UNUSED(dataV);
-            Q_UNUSED(linesizeY);
-            Q_UNUSED(linesizeU);
-            Q_UNUSED(linesizeV);
+            Q_UNUSED(frame);
         }
         virtual void updateFPS(quint32 fps)
         {
@@ -126,6 +137,9 @@ namespace qsc
         void deviceDisconnected(QString serial);
         // Android 端回传的前台应用包名（需要 mouse-cursor APK 支持订阅）
         void foregroundPackageChanged(const QString &serial, const QString &packageName);
+        // 当前键位脚本被替换/即将失效（转换器重建或销毁）时发出；
+        // 观察者不得在收到此信号后继续持有旧的 keyMap() 指针
+        void keyMapChanged();
 
     public:
         virtual void setUserData(void *data) = 0;
@@ -164,13 +178,24 @@ namespace qsc
 
         virtual void screenshot() = 0;
         virtual void showTouch(bool show) = 0;
-        virtual void keyboard(void *pVoid) = 0;
 
         virtual bool isReversePort(quint16 port) = 0;
         virtual const QString &getSerial() = 0;
 
         virtual void updateScript(QString script) = 0;
         virtual bool isCurrentCustomKeymap() = 0;
+        // 当前转换器持有的已解析键位脚本（只读，生命周期与转换器一致，
+        // 脚本切换/设备销毁时通过 keyMapChanged 失效）；普通模式返回 nullptr。
+        virtual const KeyMap *keyMap() const
+        {
+            return nullptr;
+        }
+        // 当前是否真正需要系统原始鼠标输入（游戏视角鼠标移动映射）。
+        // 供 UI 侧过滤高频 WM_INPUT，避免在无需求时反复读取/构造数据。
+        virtual bool needsRawMouseInput()
+        {
+            return false;
+        }
         virtual void setGameMapEnabled(bool enabled) = 0;
         virtual QString getForegroundPackage() = 0;
     };

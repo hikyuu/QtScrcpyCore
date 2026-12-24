@@ -6,6 +6,9 @@
 #include <QTimer>
 #include <QTimerEvent>
 
+#include <functional>
+#include <memory>
+
 #include "server.h"
 
 #define DEVICE_NAME_FIELD_LENGTH 64
@@ -17,6 +20,27 @@ static quint32 bufferRead32be(quint8 *buf)
 {
     return static_cast<quint32>((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]);
 }
+
+namespace {
+// 清理转发/反向转发的 adb 命令挂在 QCoreApplication 下，避免 Server/Device
+// 在命令执行期间被销毁时连带 kill 掉清理进程，导致 forward/reverse 残留
+void runDetachedAdbCleanup(const std::function<void(qsc::AdbProcess &)> &startCommand)
+{
+    qsc::AdbProcess *adb = new qsc::AdbProcess(QCoreApplication::instance());
+    auto terminalHandled = std::make_shared<bool>(false);
+    QObject::connect(adb, &qsc::AdbProcess::adbProcessResult, adb, [adb, terminalHandled](qsc::AdbProcess::ADB_EXEC_RESULT result) {
+        // 启动/错误发生信号不是终态，等 finished 对应的 EXEC 结果或 FailedToStart 再释放
+        if (qsc::AdbProcess::AER_SUCCESS_START == result || qsc::AdbProcess::AER_ERROR_START == result) {
+            return;
+        }
+        if (!*terminalHandled) {
+            *terminalHandled = true;
+            adb->deleteLater();
+        }
+    });
+    startCommand(*adb);
+}
+} // namespace
 
 Server::Server(QObject *parent) : QObject(parent)
 {
@@ -74,16 +98,14 @@ bool Server::enableTunnelReverse()
 
 bool Server::disableTunnelReverse()
 {
-    qsc::AdbProcess *adb = new qsc::AdbProcess(this);
-    if (!adb) {
+    if (!QCoreApplication::instance()) {
         return false;
     }
-    connect(adb, &qsc::AdbProcess::adbProcessResult, this, [this](qsc::AdbProcess::ADB_EXEC_RESULT processResult) {
-        if (qsc::AdbProcess::AER_SUCCESS_START != processResult) {
-            sender()->deleteLater();
-        }
+    const QString serial = m_params.serial;
+    const QString socketName = QString(SOCKET_NAME_PREFIX "_%1").arg(m_params.scid, 8, 16, QChar('0'));
+    runDetachedAdbCleanup([serial, socketName](qsc::AdbProcess &adb) {
+        adb.reverseRemove(serial, socketName);
     });
-    adb->reverseRemove(m_params.serial, QString(SOCKET_NAME_PREFIX "_%1").arg(m_params.scid, 8, 16, QChar('0')));
     return true;
 }
 
@@ -97,16 +119,14 @@ bool Server::enableTunnelForward()
 }
 bool Server::disableTunnelForward()
 {
-    qsc::AdbProcess *adb = new qsc::AdbProcess(this);
-    if (!adb) {
+    if (!QCoreApplication::instance()) {
         return false;
     }
-    connect(adb, &qsc::AdbProcess::adbProcessResult, this, [this](qsc::AdbProcess::ADB_EXEC_RESULT processResult) {
-        if (qsc::AdbProcess::AER_SUCCESS_START != processResult) {
-            sender()->deleteLater();
-        }
+    const QString serial = m_params.serial;
+    const quint16 localPort = m_params.localPort;
+    runDetachedAdbCleanup([serial, localPort](qsc::AdbProcess &adb) {
+        adb.forwardRemove(serial, localPort);
     });
-    adb->forwardRemove(m_params.serial, m_params.localPort);
     return true;
 }
 
@@ -266,9 +286,11 @@ VideoSocket* Server::removeVideoSocket()
     return socket;
 }
 
-QTcpSocket *Server::getControlSocket()
+QTcpSocket *Server::takeControlSocket()
 {
-    return m_controlSocket;
+    QTcpSocket *socket = m_controlSocket;
+    m_controlSocket = Q_NULLPTR;
+    return socket;
 }
 
 void Server::stop()

@@ -3,6 +3,7 @@
 
 #include "QtScrcpyCoreDef.h"
 #include "adbprocess.h"
+#include "cursorstate.h"
 #include <QApplication>
 #include <QByteArray>
 #include <QDateTime>
@@ -23,7 +24,7 @@ struct MouseMailbox
     QMutex mutex;
     double x = 0.5;
     double y = 0.5;
-    bool gameMap = false;
+    bool hideCursor = false;
     bool lolCursor = false;
     bool attackCursor = false;
     bool hasPending = false;
@@ -50,7 +51,7 @@ signals:
 
 private:
     void onReadyRead();
-    void sendPos(double x, double y, bool gameMap, bool lolCursor, bool attackCursor);
+    void sendPos(double x, double y, bool hideCursor, bool lolCursor, bool attackCursor);
     void writePacket(double x, double y, quint32 flags);
     void sendHeartbeat();
 
@@ -61,29 +62,28 @@ private:
     QString m_lastForegroundPackage;
 };
 
+// 生产环境的 CursorHost 适配器：用 QApplication::activeWindow() 判断是否存在活动窗口
+class QtWindowCursorHost : public CursorHost
+{
+public:
+    bool hasActiveWindow() const override;
+};
+
 class Mouse final : public QObject
 {
     Q_OBJECT
 
     qsc::AdbProcess m_workProcess;
     QString m_serial;
-    //true为hide,false为show
-    bool m_hideMouseCursor = false;
-    // 当前脚本在自定义映射模式下是否使用 LOL 端游指针样式
-    bool m_lolCursorStyle = false;
-    // 当前是否处于普通攻击状态（普攻键按住 / 方位键拖动）
-    bool m_attackCursorActive = false;
-    // 最近一次鼠标归一化坐标：非隐藏模式下指针样式/普攻状态变化时用它原地刷新样式
-    double m_lastNx = 0.5;
-    double m_lastNy = 0.5;
-    QSize m_frameSize;
-    QSize m_showSize;
+    // 光标状态唯一所有者（隐藏/样式/普攻/最近归一化坐标与尺寸），格式转换与不变量在 CursorState 内
+    QtWindowCursorHost m_cursorHost;
+    CursorState m_cursor;
 
     std::shared_ptr<MouseMailbox> m_mailbox;
     QThread m_workerThread;
     MouseWorker *m_worker = nullptr;
 
-    void enqueuePos(double nx, double ny, bool gameMap, bool lolCursor, bool attackCursor);
+    void enqueueFrame(const CursorFrame &frame);
 
 public:
     Mouse(QObject *parent, qsc::DeviceParams params);

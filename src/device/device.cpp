@@ -12,6 +12,11 @@
 #include "demuxer.h"
 #include "mouse/mouse.h"
 
+extern "C"
+{
+#include "libavutil/frame.h"
+}
+
 namespace qsc {
 
 Device::Device(DeviceParams params, QObject *parent) : IDevice(parent), m_params(params)
@@ -22,18 +27,31 @@ Device::Device(DeviceParams params, QObject *parent) : IDevice(parent), m_params
     }
 
     if (params.display) {
-        m_decoder = new Decoder([this](int width, int height, uint8_t* dataY, uint8_t* dataU, uint8_t* dataV, int linesizeY, int linesizeU, int linesizeV) {
+        m_decoder = new Decoder([this](AVFrame *retainedFrame) {
+            if (!retainedFrame) {
+                return;
+            }
+            // retainedFrame 的引用计数由 frame.owner 接管，观察者可以拷贝到其他线程继续读取，
+            // 最后一个 owner 释放时自动 av_frame_free
+            VideoFrame frame;
+            frame.width = retainedFrame->width;
+            frame.height = retainedFrame->height;
+            frame.dataY = retainedFrame->data[0];
+            frame.dataU = retainedFrame->data[1];
+            frame.dataV = retainedFrame->data[2];
+            frame.linesizeY = retainedFrame->linesize[0];
+            frame.linesizeU = retainedFrame->linesize[1];
+            frame.linesizeV = retainedFrame->linesize[2];
+            frame.owner = std::shared_ptr<void>(retainedFrame, [](void *ptr) {
+                AVFrame *f = static_cast<AVFrame *>(ptr);
+                av_frame_free(&f);
+            });
             for (const auto& item : m_deviceObservers) {
-                item->onFrame(width, height, dataY, dataU, dataV, linesizeY, linesizeU, linesizeV);
+                item->onFrame(frame);
             }
         }, this);
         m_fileHandler = new FileHandler(this);
-        m_controller = new Controller([this](const QByteArray& buffer) -> qint64 {
-            if (!m_server || !m_server->getControlSocket()) {
-                return 0;
-            }
-            return m_server->getControlSocket()->write(buffer.data(), buffer.length());
-        }, params.gameScript, this);
+        m_controller = new Controller(params.gameScript, this);
     }
 
     m_stream = new Demuxer(this);
@@ -106,11 +124,12 @@ QString Device::getForegroundPackage()
     return m_lastForegroundPackage;
 }
 
-void Device::keyboard(void *pVoid)
+const KeyMap *Device::keyMap() const
 {
-    if (m_controller) {
-        m_controller->keyboard(pVoid);
+    if (!m_controller) {
+        return nullptr;
     }
+    return m_controller->keyMap();
 }
 
 void Device::screenshot()
@@ -230,6 +249,7 @@ void Device::initSignals()
         connect(m_controller, &Controller::mouseCursorHided, m_mouse, &Mouse::onHideMouseCursor);
         connect(m_controller, &Controller::mouseCursorStyleChanged, m_mouse, &Mouse::onCursorStyleChanged);
         connect(m_controller, &Controller::mouseCursorAttackChanged, m_mouse, &Mouse::onAttackCursorChanged);
+        connect(m_controller, &Controller::keyMapChanged, this, [this]() { emit keyMapChanged(); });
     }
     if (m_fileHandler) {
         connect(m_fileHandler, &FileHandler::fileHandlerResult, this, [this](FileHandler::FILE_HANDLER_RESULT processResult, bool isApk) {
@@ -256,6 +276,13 @@ void Device::initSignals()
     if (m_server) {
         connect(m_server, &Server::serverStarted, this, [this](bool success, const QString &deviceName, const QSize &size) {
             m_serverStartSuccess = success;
+            if (success && m_server && m_controller) {
+                // 控制 socket 的读写整体移交到 Controller 的控制线程，避免高频输入回到 GUI 线程
+                auto *controlSocket = m_server->takeControlSocket();
+                if (controlSocket) {
+                    m_controller->attachControlSocket(controlSocket);
+                }
+            }
             emit deviceConnected(success, m_params.serial, deviceName, size);
             if (success) {
                 double diff = m_startTimeCount.elapsed() / 1000.0;
@@ -282,25 +309,6 @@ void Device::initSignals()
                 m_stream->installVideoSocket(m_server->removeVideoSocket());
                 m_stream->setFrameSize(size);
                 m_stream->startDecode();
-
-                // recv device msg
-                connect(m_server->getControlSocket(), &QTcpSocket::readyRead, this, [this](){
-                    if (!m_controller) {
-                        return;
-                    }
-
-                    auto controlSocket = m_server->getControlSocket();
-                    while (controlSocket->bytesAvailable()) {
-                        QByteArray byteArray = controlSocket->peek(controlSocket->bytesAvailable());
-                        DeviceMsg deviceMsg;
-                        qint32 consume = deviceMsg.deserialize(byteArray);
-                        if (0 >= consume) {
-                            break;
-                        }
-                        controlSocket->read(consume);
-                        m_controller->recvDeviceMsg(&deviceMsg);
-                    }
-                });
 
                 // 取设备物理分辨率，作为鼠标移动基准（与视频编码分辨率解耦）
                 detectDevicePhysicalSize();
@@ -404,6 +412,9 @@ void Device::disconnectDevice()
 {
     if (!m_server) {
         return;
+    }
+    if (m_controller) {
+        m_controller->closeControlSocket();
     }
     m_server->stop();
     m_server->deleteLater();
@@ -731,6 +742,14 @@ bool Device::isCurrentCustomKeymap()
         return false;
     }
     return m_controller->isCurrentCustomKeymap();
+}
+
+bool Device::needsRawMouseInput()
+{
+    if (!m_controller) {
+        return false;
+    }
+    return m_controller->needsRawMouseInput();
 }
 
 bool Device::saveFrame(int width, int height, uint8_t* dataRGB32)

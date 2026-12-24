@@ -69,7 +69,6 @@ namespace qsc
         void installApkRequest(const QString &apkFile) override;
 
         void screenshot() override;
-        void keyboard(void *pVoid) override;
 
         void showTouch(bool show) override;
 
@@ -78,6 +77,8 @@ namespace qsc
 
         void updateScript(QString script) override;
         bool isCurrentCustomKeymap() override;
+        bool needsRawMouseInput() override;
+        const KeyMap *keyMap() const override;
         void setGameMapEnabled(bool enabled) override;
         QString getForegroundPackage() override;
 

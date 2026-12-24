@@ -62,7 +62,8 @@ public:
     bool isReverse();
     Server::ServerParams getParams();
     VideoSocket *removeVideoSocket();
-    QTcpSocket *getControlSocket();
+    // 交出控制 socket 的所有权（交给 Controller 的控制线程），Server 之后不再读写它
+    QTcpSocket *takeControlSocket();
 
 signals:
     void serverStarted(bool success, const QString &deviceName = "", const QSize &size = QSize());

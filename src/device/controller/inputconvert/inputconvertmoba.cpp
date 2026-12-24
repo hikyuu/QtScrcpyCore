@@ -1,12 +1,16 @@
 #include "inputconvertmoba.h"
 #include "inputconvertgame.h"
 #include "inputconvertgame_utils.h"
+#include "game/attackgesture.h"
 #include "game/moba/mobawheeltogglemode.h"
 
 // 快捷施法按压时长：先保留 30ms
 static const int MOBA_QUICK_CAST_PRESS_MS = 30;
 
-InputConvertMoba::InputConvertMoba(InputConvertGame *game) : QObject(game), m_game(game), m_toggle(new MobaWheelToggleMode(game)) {}
+InputConvertMoba::InputConvertMoba(InputConvertGame *game, GameInputContext &context, AttackGesture &attack)
+    : QObject(game), m_context(context), m_game(game), m_attack(attack), m_toggle(new MobaWheelToggleMode(context))
+{
+}
 
 InputConvertMoba::~InputConvertMoba()
 {
@@ -14,34 +18,77 @@ InputConvertMoba::~InputConvertMoba()
     m_toggle = nullptr;
 }
 
+bool InputConvertMoba::handleMobaInteractionKey(const QKeyEvent *from)
+{
+    // 顺序敏感：方位键与普攻修饰键先于轮盘修饰键处理
+    if (handleMobaAttackDirectionKey(from)) {
+        return true;
+    }
+    if (handleMobaAttackModifierKey(from)) {
+        return true;
+    }
+    return handleMobaWheelModifierKey(from);
+}
+
+bool InputConvertMoba::isMobaSkillAiming() const
+{
+    return m_attack.skillActive() && !m_context.steerWheel().mobaWheel.quickCast;
+}
+
+void InputConvertMoba::cancelMobaSkill(const KeyMap::KeyNode &cancelSkill)
+{
+    m_attack.setSkillActive(false);
+    m_context.steerWheel().mobaWheel.quickCast = false;
+    if (m_context.dragDelay().timer && m_context.dragDelay().timer->isActive()) {
+        m_context.dragDelay().timer->stop();
+        m_context.dragDelay().queueTimer.clear();
+        m_context.dragDelay().queuePos.clear();
+    }
+    m_context.dragDelay().allowUp = true;
+    m_context.dragDelay().path = generateLinePath(m_context.dragDelay().currentPos, cancelSkill.pos);
+    GameInputContext::getDelayQueue(m_context.dragDelay().queuePos, m_context.dragDelay().queueTimer, false, 4, 0, 6, m_context.dragDelay().path);
+    m_context.dragDelay().dragDelayUpTime = 50;
+    if (m_context.dragDelay().timer) {
+        m_context.dragDelay().timer->start();
+    }
+}
+
 bool InputConvertMoba::tryCancelMobaSkill(const QMouseEvent *from)
 {
-    const KeyMap::KeyMapNode node = m_game->m_keyMap.getKeyMapNodeMouse(from->button());
-    //取消技能释放
-    if (from->button() == node.data.mobaWheel.cancelSkill.key && QEvent::MouseButtonPress == from->type()) {
-        const bool hadSkill = m_game->m_ctrlSteerWheel.mobaWheel.skillPressed;
-        if (hadSkill) {
-            m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
-            m_game->m_ctrlSteerWheel.mobaWheel.quickCast = false;
-            if (m_game->m_dragDelayData.timer && m_game->m_dragDelayData.timer->isActive()) {
-                m_game->m_dragDelayData.timer->stop();
-                m_game->m_dragDelayData.queueTimer.clear();
-                m_game->m_dragDelayData.queuePos.clear();
-            }
-            m_game->m_dragDelayData.allowUp = true;
-            m_game->m_dragDelayData.path = generateLinePath(m_game->m_dragDelayData.currentPos, node.data.mobaWheel.cancelSkill.pos);
-            m_game->getDelayQueue(m_game->m_dragDelayData.queuePos, m_game->m_dragDelayData.queueTimer, false, 4, 0, 6, m_game->m_dragDelayData.path);
-            m_game->m_dragDelayData.dragDelayUpTime = 50;
-            m_game->m_dragDelayData.timer->start();
-        }
-        // In toggle mode the same mouse button may also be configured as
-        // releaseKey; only consume it here when it actually cancelled a skill.
-        if (!m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
-            return true;
-        }
-        return hadSkill;
+    const KeyMap::KeyMapNode *node = m_context.keyMap().nodeForMouseButton(from->button());
+    if (!node || node->type != KeyMap::KMT_MOBA_WHEEL) {
+        return false;
     }
-    return false;
+    const auto &mobaWheel = node->data.mobaWheel;
+    const bool isPress = QEvent::MouseButtonPress == from->type();
+    const bool isWheelKey = mobaWheel.keyNode.type == KeyMap::AT_MOUSE && from->button() == mobaWheel.keyNode.key;
+    // 轮盘键已在施法方向映射中用于取消施法，其抬起事件直接吞掉，避免再走轮盘抬起逻辑
+    if (isWheelKey && !isPress && m_wheelCancelButton == from->button()) {
+        m_wheelCancelButton = Qt::NoButton;
+        return true;
+    }
+    const bool isCancelKey = mobaWheel.cancelSkill.type == KeyMap::AT_MOUSE && from->button() == mobaWheel.cancelSkill.key;
+    if (!isPress || (!isCancelKey && !isWheelKey)) {
+        return false;
+    }
+    // 技能施法键按下并映射方向时，轮盘键也作为取消施法键；其余状态仍保留轮盘功能
+    if (isWheelKey && !isMobaSkillAiming()) {
+        return false;
+    }
+    const bool hadSkill = m_attack.skillActive();
+    if (hadSkill) {
+        cancelMobaSkill(mobaWheel.cancelSkill);
+    }
+    if (isWheelKey && hadSkill) {
+        m_wheelCancelButton = from->button();
+        return true;
+    }
+    // In toggle mode the same mouse button may also be configured as
+    // releaseKey; only consume it here when it actually cancelled a skill.
+    if (!m_context.steerWheel().mobaWheel.toggleMode) {
+        return true;
+    }
+    return hadSkill;
 }
 
 bool InputConvertMoba::processMobaWheel(const QMouseEvent *from)
@@ -49,7 +96,7 @@ bool InputConvertMoba::processMobaWheel(const QMouseEvent *from)
     if (tryCancelMobaSkill(from)) {
         return true;
     }
-    if (m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
+    if (m_context.steerWheel().mobaWheel.toggleMode) {
         return m_toggle->onMouseWheel(from);
     }
     return processMobaWheelHold(from);
@@ -57,34 +104,34 @@ bool InputConvertMoba::processMobaWheel(const QMouseEvent *from)
 
 bool InputConvertMoba::processMobaWheelHold(const QMouseEvent *from)
 {
-    m_game->m_ctrlSteerWheel.touchKey = from->button();
-    m_game->m_ctrlSteerWheel.mobaWheel.localPos = from->localPos();
+    m_context.steerWheel().touchKey = from->button();
+    m_context.steerWheel().mobaWheel.localPos = from->localPos();
 
     if (QEvent::MouseButtonPress == from->type()) {
         QPointF wheelPos;
-        m_game->m_ctrlSteerWheel.mobaWheel.mouseWheeling = true;
-        m_game->m_ctrlSteerWheel.mobaWheel.buttonPressed = true;
+        m_context.steerWheel().mobaWheel.mouseWheeling = true;
+        m_context.steerWheel().mobaWheel.buttonPressed = true;
         QPointF localPos = from->localPos();
-        if (m_game->m_ctrlSteerWheel.wheeling) {
-            m_game->m_ctrlSteerWheel.wheeling = false;
-            m_game->m_ctrlSteerWheel.delayData.queueTimer.clear();
-            m_game->m_ctrlSteerWheel.delayData.queuePos.clear();
-            m_game->m_ctrlSteerWheel.mobaWheel.localPos = localPos;
+        if (m_context.steerWheel().wheeling) {
+            m_context.steerWheel().wheeling = false;
+            m_context.steerWheel().delayData.queueTimer.clear();
+            m_context.steerWheel().delayData.queuePos.clear();
+            m_context.steerWheel().mobaWheel.localPos = localPos;
         } else {
-            const int id = m_game->m_touchInjector->attachIdForKey(m_game->m_ctrlSteerWheel.touchKey);
-            if (id < 0) {
+            const auto h = m_context.touchManager()->begin(m_context.steerWheel().touchKey, m_context.steerWheel().mobaWheel.wheelCenterPos);
+            if (!h.valid()) {
                 return true;
             }
-            m_game->m_touchInjector->downId(id, m_game->m_ctrlSteerWheel.mobaWheel.wheelCenterPos);
-            qDebug() << "moba wheel down id:" << id << " pos:" << m_game->m_ctrlSteerWheel.mobaWheel.wheelCenterPos;
-            m_game->m_ctrlSteerWheel.mobaWheel.localPos = localPos;
+            qDebug() << "moba wheel down id:" << h.id << " pos:" << m_context.steerWheel().mobaWheel.wheelCenterPos;
+            m_context.steerWheel().mobaWheel.localPos = localPos;
         }
-        m_game->m_mobaMouseMovePending = true;
+        m_context.setMobaMouseMovePending(true);
+        m_context.ensureLoopTimerRunning();
         return true;
     }
     if (QEvent::MouseButtonRelease == from->type()) {
-        m_game->m_ctrlSteerWheel.mobaWheel.buttonPressed = false;
-        m_game->stopMobaWheel();
+        m_context.steerWheel().mobaWheel.buttonPressed = false;
+        stopMobaWheel();
         return true;
     }
     return true;
@@ -92,46 +139,62 @@ bool InputConvertMoba::processMobaWheelHold(const QMouseEvent *from)
 
 void InputConvertMoba::stopMobaWheel()
 {
-    m_game->m_ctrlSteerWheel.delayData.queuePos.clear();
-    m_game->m_ctrlSteerWheel.delayData.queueTimer.clear();
+    m_context.steerWheel().delayData.queuePos.clear();
+    m_context.steerWheel().delayData.queueTimer.clear();
 
-    if (m_game->m_ctrlSteerWheel.delayData.pressedNum > 0) {
-        m_game->m_ctrlSteerWheel.mobaWheel.mouseWheeling = false;
-        if (m_game->m_ctrlSteerWheel.wheeling) {
+    if (m_context.steerWheel().delayData.pressedNum > 0) {
+        m_context.steerWheel().mobaWheel.mouseWheeling = false;
+        if (m_context.steerWheel().wheeling) {
             return;
         }
-        m_game->m_ctrlSteerWheel.wheeling = true;
-        m_game->m_ctrlSteerWheel.delayData.path = generateLinePath(m_game->m_ctrlSteerWheel.delayData.currentPos, m_game->m_ctrlSteerWheel.delayData.endPos);
-        m_game->getDelayQueue(
-            m_game->m_ctrlSteerWheel.delayData.queuePos,
-            m_game->m_ctrlSteerWheel.delayData.queueTimer,
+        m_context.steerWheel().wheeling = true;
+        m_context.steerWheel().delayData.path = generateLinePath(m_context.steerWheel().delayData.currentPos, m_context.steerWheel().delayData.endPos);
+        GameInputContext::getDelayQueue(
+            m_context.steerWheel().delayData.queuePos,
+            m_context.steerWheel().delayData.queueTimer,
             false,
             8,
             0,
             3,
-            m_game->m_ctrlSteerWheel.delayData.path);
+            m_context.steerWheel().delayData.path);
+        m_context.ensureLoopTimerRunning();
     } else {
-        m_game->onStopMobaWheelTimer();
+        onStopMobaWheelTimer();
     }
 }
 
 bool InputConvertMoba::processMobaMouseClick(const QMouseEvent *from)
 {
-    const KeyMap::KeyMapNode node = m_game->m_keyMap.getKeyMapNodeMouse(from->button());
-    if (KeyMap::KMT_INVALID == node.type) {
+    const bool isLeft = from->button() == Qt::LeftButton;
+    const bool isPress = QEvent::MouseButtonPress == from->type() || QEvent::MouseButtonDblClick == from->type();
+    const bool isRelease = QEvent::MouseButtonRelease == from->type();
+    // Ctrl+左键建立的触摸：无论 Ctrl 是否仍按住，后续抬起都交给自定义点击逻辑收尾
+    if (m_customTouching && isLeft) {
+        m_context.processCustomMouseClick(from);
+        if (isRelease) {
+            m_customTouching = false;
+        }
+        return true;
+    }
+    const KeyMap::KeyMapNode *node = m_context.keyMap().nodeForMouseButton(from->button());
+    if (!node) {
         return false;
     }
-    const KeyMap::KeyMapType type = node.type;
-    if (!m_game->m_keyMap.isValidMobaWheel() && type != KeyMap::KMT_MOBA_ATTACK) {
+    const KeyMap::KeyMapType type = node->type;
+    if (!m_context.keyMap().mobaWheel() && type != KeyMap::KMT_MOBA_ATTACK) {
         return false;
     }
+    // Ctrl+左键：直接在鼠标位置注入触摸并支持按住拖动
     if (from->modifiers() & Qt::ControlModifier) {
-        m_game->processCustomMouseClick(from);
+        m_context.processCustomMouseClick(from);
+        if (isLeft && isPress) {
+            m_customTouching = true;
+        }
         return true;
     }
     switch (type) {
     case KeyMap::KMT_CLICK: {
-        m_game->processMouseClick(from, node);
+        m_context.processMouseClick(from, *node);
         return true;
     }
     case KeyMap::KMT_BURST_CLICK: {
@@ -143,11 +206,15 @@ bool InputConvertMoba::processMobaMouseClick(const QMouseEvent *from)
         } else {
             return false;
         }
-        m_game->processBurstClick(node, from->button(), press);
+        if (press) {
+            m_attack.startBurst(from->button(), node->data.burstClick.keyNode.pos, node->data.burstClick.rate);
+        } else {
+            m_attack.stopBurst(from->button());
+        }
         return true;
     }
     case KeyMap::KMT_MOBA_ATTACK: {
-        return processMobaAttackMouse(from, node);
+        return processMobaAttackMouse(from, *node);
     }
     default:
         return false;
@@ -160,72 +227,74 @@ bool InputConvertMoba::processMobaMouseMove(const QMouseEvent *from)
     if (QEvent::MouseMove != from->type()) {
         return false;
     }
-    if (m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
+    if (m_customTouching) {
+        m_context.processCustomMouseClick(from);
+    }
+    if (m_context.steerWheel().mobaWheel.toggleMode) {
         const bool handled = m_toggle->onMouseMove(from);
-        if (m_attackMode == MobaAttackMode::MouseDirection && m_attackDragging) {
+        if (m_attack.directionDragging()) {
             updateMobaAttackDirection(from->localPos());
         }
         return handled;
     }
-    m_game->m_ctrlSteerWheel.mobaWheel.localPos = from->localPos();
-    if (m_attackMode == MobaAttackMode::MouseDirection && m_attackDragging) {
+    m_context.steerWheel().mobaWheel.localPos = from->localPos();
+    if (m_attack.directionDragging()) {
         updateMobaAttackDirection(from->localPos());
     }
-    m_game->m_mobaMouseMovePending = true;
+    m_context.setMobaMouseMovePending(true);
+    m_context.ensureLoopTimerRunning();
     return true;
 }
 
 void InputConvertMoba::processMobaMouseMoveInternal()
 {
-    if (!m_game->m_mobaMouseMovePending) {
+    if (!m_context.mobaMouseMovePending()) {
         return;
     }
-    m_game->m_mobaMouseMovePending = false;
+    m_context.setMobaMouseMovePending(false);
     // 处理技能
-    if (m_game->m_ctrlSteerWheel.mobaWheel.skillPressed && !m_game->m_ctrlSteerWheel.mobaWheel.quickCast) {
-        const double skillRatio = m_game->m_ctrlSteerWheel.mobaWheel.skillRatio;
-        if (m_game->m_dragDelayData.timer->isActive()) {
-            m_game->m_dragDelayData.timer->stop();
-            m_game->m_dragDelayData.queueTimer.clear();
-            m_game->m_dragDelayData.queuePos.clear();
+    if (m_attack.skillActive() && !m_context.steerWheel().mobaWheel.quickCast) {
+        const double skillRatio = m_context.steerWheel().mobaWheel.skillRatio;
+        if (m_context.dragDelay().timer->isActive()) {
+            m_context.dragDelay().timer->stop();
+            m_context.dragDelay().queueTimer.clear();
+            m_context.dragDelay().queuePos.clear();
         }
 
-        const QPointF rawPos{ m_game->m_ctrlSteerWheel.mobaWheel.localPos.x() / m_game->m_showSize.width(),
-                              m_game->m_ctrlSteerWheel.mobaWheel.localPos.y() / m_game->m_showSize.height() };
+        const QPointF rawPos{ m_context.steerWheel().mobaWheel.localPos.x() / m_context.showSize().width(),
+                              m_context.steerWheel().mobaWheel.localPos.y() / m_context.showSize().height() };
 
-        const QPointF distance = m_game->calcPerspectiveSkillDistance(rawPos, m_game->m_ctrlSteerWheel.mobaWheel.characterCenterPos, skillRatio);
+        const QPointF distance = GameInputContext::calcPerspectiveSkillDistance(rawPos, m_context.steerWheel().mobaWheel.characterCenterPos, skillRatio);
 
-        const QPointF endPos{ m_game->m_dragDelayData.startPos + distance };
-        const int touchId = m_game->m_touchInjector->idForKey(m_game->m_dragDelayData.pressKey);
-        m_game->m_touchInjector->moveId(touchId, endPos);
-        m_game->m_dragDelayData.currentPos = endPos;
+        const QPointF endPos{ m_context.dragDelay().startPos + distance };
+        m_context.touchManager()->move(m_context.touchManager()->handleForKey(m_context.dragDelay().pressKey), endPos);
+        m_context.dragDelay().currentPos = endPos;
         return;
     }
-    if (m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
+    if (m_context.steerWheel().mobaWheel.toggleMode) {
         m_toggle->onMouseMoveInternal();
         return;
     }
     // 处理轮盘
-    if (m_game->m_ctrlSteerWheel.mobaWheel.buttonPressed) {
+    if (m_context.steerWheel().mobaWheel.buttonPressed) {
 
-        const double speedRatio = m_game->m_ctrlSteerWheel.mobaWheel.speedRatio;
+        const double speedRatio = m_context.steerWheel().mobaWheel.speedRatio;
 
-        const QPointF rawPos{ m_game->m_ctrlSteerWheel.mobaWheel.localPos.x() / m_game->m_showSize.width(),
-                              m_game->m_ctrlSteerWheel.mobaWheel.localPos.y() / m_game->m_showSize.height() };
-        const QPointF distance = m_game->calcPerspectiveSkillDistance(rawPos, m_game->m_ctrlSteerWheel.mobaWheel.characterCenterPos, speedRatio);
-        const QPointF endPos{ m_game->m_ctrlSteerWheel.mobaWheel.wheelCenterPos + distance };
+        const QPointF rawPos{ m_context.steerWheel().mobaWheel.localPos.x() / m_context.showSize().width(),
+                              m_context.steerWheel().mobaWheel.localPos.y() / m_context.showSize().height() };
+        const QPointF distance = GameInputContext::calcPerspectiveSkillDistance(rawPos, m_context.steerWheel().mobaWheel.characterCenterPos, speedRatio);
+        const QPointF endPos{ m_context.steerWheel().mobaWheel.wheelCenterPos + distance };
 
-        m_game->m_ctrlSteerWheel.mobaWheel.endPos = endPos;
+        m_context.steerWheel().mobaWheel.endPos = endPos;
 
-        if (!m_game->m_ctrlSteerWheel.mobaWheel.mouseWheeling) {
+        if (!m_context.steerWheel().mobaWheel.mouseWheeling) {
             return;
         }
 
-        m_game->m_ctrlSteerWheel.delayData.queueTimer.clear();
-        m_game->m_ctrlSteerWheel.delayData.queuePos.clear();
-        m_game->m_ctrlSteerWheel.delayData.currentPos = endPos;
-        const int touchId = m_game->m_touchInjector->idForKey(m_game->m_ctrlSteerWheel.touchKey);
-        m_game->m_touchInjector->moveId(touchId, endPos);
+        m_context.steerWheel().delayData.queueTimer.clear();
+        m_context.steerWheel().delayData.queuePos.clear();
+        m_context.steerWheel().delayData.currentPos = endPos;
+        m_context.touchManager()->move(m_context.touchManager()->handleForKey(m_context.steerWheel().touchKey), endPos);
     }
 }
 
@@ -236,87 +305,115 @@ void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QK
     qDebug() << "quickCast:" << quickCast;
     if (QEvent::KeyPress == from->type()) {
         if (node.data.mobaSkill.stopMove) {
-            if (m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
+            if (m_context.steerWheel().mobaWheel.toggleMode) {
                 m_toggle->releaseImmediately();
             } else {
                 stopMobaWheel();
             }
         }
         // 技能按下：立即结束当前普攻连点触摸，并在技能交互期间禁止新的普攻 DOWN
-        const quint64 pauseToken = m_game->beginSkillInteraction(from->key());
-        m_game->m_ctrlSteerWheel.mobaWheel.quickCast = quickCast;
-        m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = true;
+        const quint64 pauseToken = m_attack.beginSkillInteraction(from->key());
+        m_context.steerWheel().mobaWheel.quickCast = quickCast;
+        m_attack.setSkillActive(true);
         const double skillRatio = node.data.mobaSkill.skillRatio;
 
-        m_game->m_ctrlSteerWheel.mobaWheel.skillRatio = skillRatio;
+        m_context.steerWheel().mobaWheel.skillRatio = skillRatio;
         const QPointF clickPos = node.data.mobaSkill.keyNode.pos;
-        m_game->m_dragDelayData.startPos = clickPos;
+        m_context.dragDelay().startPos = clickPos;
 
         if (quickCast) {
-            const auto h = m_game->m_touchInjector->begin(from->key(), clickPos);
+            const auto h = m_context.touchManager()->begin(from->key(), clickPos);
             QTimer::singleShot(MOBA_QUICK_CAST_PRESS_MS, m_game, [this, h, key, clickPos, pauseToken] {
-                m_game->m_touchInjector->end(h, clickPos);
+                m_context.touchManager()->end(h, clickPos);
                 qDebug() << "key:" << key;
-                m_game->endSkillInteraction(key, pauseToken);
-                m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
+                m_attack.endSkillInteraction(key, pauseToken);
+                m_attack.setSkillActive(false);
             });
             return;
         }
-        m_skillPauseTokens.insert(from->key(), pauseToken);
-        const int id = m_game->m_touchInjector->attachIdForKey(from->key());
-        if (id < 0) {
-            m_game->endSkillInteraction(from->key(), pauseToken);
-            m_skillPauseTokens.remove(from->key());
-            m_game->m_ctrlSteerWheel.mobaWheel.skillPressed = false;
+        const auto h = m_context.touchManager()->begin(from->key(), clickPos);
+        if (!h.valid()) {
+            m_attack.endSkillInteraction(from->key(), pauseToken);
+            m_attack.setSkillActive(false);
             return;
         }
-        m_game->m_touchInjector->downId(id, clickPos);
-        const QPointF &localPos = m_game->m_ctrlSteerWheel.mobaWheel.localPos;
-        const QPointF rawPos{ localPos.x() / m_game->m_showSize.width(), localPos.y() / m_game->m_showSize.height() };
-        const QPointF distance = m_game->calcPerspectiveSkillDistance(rawPos, m_game->m_ctrlSteerWheel.mobaWheel.characterCenterPos, skillRatio);
-        const QPointF endPos{ m_game->m_dragDelayData.startPos + distance };
+        const QPointF &localPos = m_context.steerWheel().mobaWheel.localPos;
+        const QPointF rawPos{ localPos.x() / m_context.showSize().width(), localPos.y() / m_context.showSize().height() };
+        const QPointF distance = GameInputContext::calcPerspectiveSkillDistance(rawPos, m_context.steerWheel().mobaWheel.characterCenterPos, skillRatio);
+        const QPointF endPos{ m_context.dragDelay().startPos + distance };
 
-        m_game->m_dragDelayData.allowUp = false;
-        m_game->m_dragDelayData.timer = new QTimer(m_game);
-        m_game->m_dragDelayData.timer->setSingleShot(true);
-        connect(m_game->m_dragDelayData.timer, &QTimer::timeout, m_game, &InputConvertGame::onDragTimer);
-        m_game->m_dragDelayData.pressKey = from->key();
-        m_game->m_dragDelayData.queuePos.clear();
-        m_game->m_dragDelayData.queueTimer.clear();
+        auto &dragDelay = m_context.dragDelay();
+        dragDelay.allowUp = false;
+        dragDelay.timer = m_context.createDragDelayTimer();
+        m_context.dragDelay().pressKey = from->key();
+        m_context.dragDelay().queuePos.clear();
+        m_context.dragDelay().queueTimer.clear();
 
-        m_game->m_dragDelayData.path = generateLinePath(clickPos, endPos);
-        m_game->getDelayQueue(m_game->m_dragDelayData.queuePos, m_game->m_dragDelayData.queueTimer, false, 4, 0, 4, m_game->m_dragDelayData.path);
-        m_game->m_dragDelayData.timer->start();
+        m_context.dragDelay().path = generateLinePath(clickPos, endPos);
+        GameInputContext::getDelayQueue(m_context.dragDelay().queuePos, m_context.dragDelay().queueTimer, false, 4, 0, 4, m_context.dragDelay().path);
+        m_context.dragDelay().timer->start();
     } else if (QEvent::KeyRelease == from->type() && !quickCast) {
-        delete m_game->m_dragDelayData.timer;
-        m_game->m_dragDelayData.timer = nullptr;
-        m_game->m_dragDelayData.allowUp = true;
-        const int id = m_game->m_touchInjector->idForKey(from->key());
-        m_game->m_touchInjector->upId(id, m_game->m_dragDelayData.currentPos);
-        m_game->m_touchInjector->detachId(id);
-        m_game->clearSkillInteraction(from->key());
+        delete m_context.dragDelay().timer;
+        m_context.dragDelay().timer = nullptr;
+        m_context.dragDelay().allowUp = true;
+        m_context.touchManager()->end(m_context.touchManager()->handleForKey(from->key()), m_context.dragDelay().currentPos);
+        m_attack.clearSkillInteraction(from->key());
     }
 }
 
 void InputConvertMoba::onStopMobaWheelTimer()
 {
-    m_game->m_ctrlSteerWheel.delayData.queueTimer.clear();
-    m_game->m_ctrlSteerWheel.delayData.queuePos.clear();
-    if (!m_game->m_ctrlSteerWheel.mobaWheel.mouseWheeling) {
+    m_context.steerWheel().delayData.queueTimer.clear();
+    m_context.steerWheel().delayData.queuePos.clear();
+    if (!m_context.steerWheel().mobaWheel.mouseWheeling) {
         return;
     }
-    m_game->m_ctrlSteerWheel.mobaWheel.mouseWheeling = false;
-    const int id = m_game->m_touchInjector->idForKey(m_game->m_ctrlSteerWheel.touchKey);
-    m_game->m_touchInjector->upId(id, m_game->m_ctrlSteerWheel.delayData.currentPos);
-    m_game->m_touchInjector->detachId(id);
+    m_context.steerWheel().mobaWheel.mouseWheeling = false;
+    m_context.touchManager()->end(m_context.touchManager()->handleForKey(m_context.steerWheel().touchKey), m_context.steerWheel().delayData.currentPos);
+    // mouseWheeling 解除后，方向盘若仍处于 wheeling 状态，需要 8ms 循环执行收尾抬起
+    m_context.ensureLoopTimerRunning();
+}
+
+bool InputConvertMoba::tryCancelMobaSkillByKey(const QKeyEvent *from)
+{
+    if (QEvent::KeyPress != from->type() || !isMobaSkillAiming()) {
+        return false;
+    }
+    const KeyMap::MobaWheelSettings *mobaWheel = m_context.keyMap().mobaWheel();
+    if (!mobaWheel) {
+        return false;
+    }
+    const KeyMap::KeyNode &keyNode = mobaWheel->keyNode;
+    if (keyNode.type != KeyMap::AT_KEY || keyNode.key != from->key()) {
+        return false;
+    }
+    cancelMobaSkill(mobaWheel->cancelSkill);
+    return true;
 }
 
 bool InputConvertMoba::processMobaWheelKey(const QKeyEvent *from)
 {
-    if (m_game->m_ctrlSteerWheel.mobaWheel.toggleMode) {
+    if (tryCancelMobaSkillByKey(from)) {
+        return true;
+    }
+    if (m_context.steerWheel().mobaWheel.toggleMode) {
         return m_toggle->onKeyEvent(from);
     }
     return false;
+}
+
+bool InputConvertMoba::handleMobaWheelModifierKey(const QKeyEvent *from)
+{
+    if (from->key() != Qt::Key_Control) {
+        return false;
+    }
+    if (QEvent::KeyPress != from->type() && QEvent::KeyRelease != from->type()) {
+        return false;
+    }
+    if (!m_context.steerWheel().mobaWheel.toggleMode) {
+        return false;
+    }
+    return m_toggle->setKeyLatch(MobaWheelToggleMode::LatchSource::Modifier, QEvent::KeyPress == from->type());
 }
 
 void InputConvertMoba::resetToggleState()
@@ -326,16 +423,11 @@ void InputConvertMoba::resetToggleState()
     }
 }
 
-void InputConvertMoba::clearSkillPauseToken(int key)
-{
-    m_skillPauseTokens.remove(key);
-}
-
 bool InputConvertMoba::processMobaAttackMouse(const QMouseEvent *from, const KeyMap::KeyMapNode &node)
 {
     // 鼠标普攻键：按下开始连点（或修饰键目标），松开结束
     if (QEvent::MouseButtonPress == from->type() || QEvent::MouseButtonDblClick == from->type()) {
-        handleMobaAttackPress(node, from->button(), from->modifiers(), from->localPos());
+        handleMobaAttackPress(node, from->button(), from->modifiers());
         return true;
     }
     if (QEvent::MouseButtonRelease == from->type()) {
@@ -348,7 +440,7 @@ bool InputConvertMoba::processMobaAttackMouse(const QMouseEvent *from, const Key
 void InputConvertMoba::processMobaAttackKey(const KeyMap::KeyMapNode &node, const QKeyEvent *from)
 {
     if (QEvent::KeyPress == from->type()) {
-        handleMobaAttackPress(node, from->key(), from->modifiers(), m_game->m_ctrlSteerWheel.mobaWheel.localPos);
+        handleMobaAttackPress(node, from->key(), from->modifiers());
     } else if (QEvent::KeyRelease == from->type()) {
         handleMobaAttackRelease(from->key());
     }
@@ -360,37 +452,29 @@ bool InputConvertMoba::handleMobaAttackDirectionKey(const QKeyEvent *from)
         return false;
     }
     // 方位键独立于普攻键：按下以鼠标方向开始普攻拖动，松开直接释放普攻触摸
-    const QList<KeyMap::KeyMapNode> attackNodes = m_game->m_keyMap.getKeyMapNodeByType(KeyMap::KMT_MOBA_ATTACK);
-    for (const auto &node : attackNodes) {
-        const KeyMap::KeyNode &directionKey = node.data.mobaAttack.directionKey;
+    const QVector<const KeyMap::KeyMapNode *> attackNodes = m_context.keyMap().nodesOfType(KeyMap::KMT_MOBA_ATTACK);
+    for (const KeyMap::KeyMapNode *node : attackNodes) {
+        const KeyMap::KeyNode &directionKey = node->data.mobaAttack.directionKey;
         if (directionKey.type != KeyMap::AT_KEY || directionKey.key != from->key()) {
             continue;
         }
         if (QEvent::KeyRelease == from->type()) {
-            handleMobaAttackRelease(from->key());
-            return true;
-        }
-        // 若已有普攻循环在跑，先结束旧触摸，再进入方位拖动模式
-        if (m_attackKey != 0) {
-            stopMobaAttack();
-        }
-        const auto &attack = node.data.mobaAttack;
-        m_attackKey = from->key();
-        m_attackMode = MobaAttackMode::MouseDirection;
-        m_attackBasePos = attack.attackPos;
-        m_attackEndPos = attack.attackPos;
-        m_attackSkillRatio = attack.skillRatio;
-        const int id = m_game->m_touchInjector->attachIdForKey(m_attackKey);
-        if (id < 0) {
-            m_attackKey = 0;
-            m_attackMode = MobaAttackMode::None;
+            m_attack.release(from->key());
+            if (m_context.steerWheel().mobaWheel.toggleMode) {
+                m_toggle->setKeyLatch(MobaWheelToggleMode::LatchSource::DirectionKey, false);
+            }
             syncAttackCursorState();
             return true;
         }
-        m_game->m_touchInjector->downId(id, attack.attackPos);
-        m_attackDragging = true;
-        updateMobaAttackDirection(m_game->m_ctrlSteerWheel.mobaWheel.localPos);
-        qDebug() << "moba attack mode: mouse direction" << "key:" << from->key();
+        // 方位键按住期间同样锁存轮盘方向，避免拖动普攻时改变移动方向
+        if (m_context.steerWheel().mobaWheel.toggleMode) {
+            m_toggle->setKeyLatch(MobaWheelToggleMode::LatchSource::DirectionKey, true);
+        }
+        const auto &attack = node->data.mobaAttack;
+        if (m_attack.pressDirection(from->key(), attack.attackPos, attack.skillRatio)) {
+            updateMobaAttackDirection(m_context.steerWheel().mobaWheel.localPos);
+            qDebug() << "moba attack mode: mouse direction" << "key:" << from->key();
+        }
         syncAttackCursorState();
         return true;
     }
@@ -404,163 +488,50 @@ bool InputConvertMoba::handleMobaAttackModifierKey(const QKeyEvent *from)
     }
     // 记录 Shift/Alt 的按住状态；普攻循环进行中时立即按新修饰键状态切换目标
     const bool pressed = (QEvent::KeyPress == from->type());
+    bool handled = false;
     if (from->key() == Qt::Key_Shift) {
-        m_attackShiftHeld = pressed;
+        handled = m_attack.setShiftHeld(pressed);
     } else if (from->key() == Qt::Key_Alt) {
-        m_attackAltHeld = pressed;
+        handled = m_attack.setAltHeld(pressed);
     } else {
         return false;
     }
-    if (m_attackKey != 0) {
-        if (!m_attackDragging) {
-            switchMobaAttackTarget();
-        }
-        return true;
+    if (handled) {
+        syncAttackCursorState();
     }
-    return false;
+    return handled;
 }
 
-void InputConvertMoba::startMobaAttackLoop(const int key, const MobaAttackMode mode, const QPointF &clickPos)
+void InputConvertMoba::handleMobaAttackPress(const KeyMap::KeyMapNode &node, const int key, const Qt::KeyboardModifiers modifiers)
 {
-    m_attackMode = mode;
-    m_attackBasePos = clickPos;
-    m_attackEndPos = clickPos;
-    int clickInterval = m_attackRate > 0 ? static_cast<int>(1000.0 / m_attackRate) : 100;
-    if (clickInterval < 100) {
-        clickInterval = 100;
-    }
-    // 每次启动/切换目标都分配新的连点 token，旧定时器回调会自动失效，避免重复连点
-    m_game->m_burstClickKeySet.insert(key);
-    m_game->m_burstClickToken.insert(key, ++m_game->m_burstClickSerial);
-    m_game->cycleClick(clickPos, clickInterval, key);
-    qDebug() << "moba attack mode:" << static_cast<int>(mode) << "pos:" << clickPos;
-}
-
-void InputConvertMoba::switchMobaAttackTarget()
-{
-    if (m_attackKey == 0 || m_attackDragging) {
-        return;
-    }
-    // 目标优先级：Shift 小兵 > Alt 拆塔 > 默认普攻中心
-    MobaAttackMode mode = MobaAttackMode::Attack;
-    QPointF clickPos = m_attackAttackPos;
-    if (m_attackShiftHeld) {
-        mode = MobaAttackMode::Minion;
-        clickPos = m_attackMinionPos;
-    } else if (m_attackAltHeld) {
-        mode = MobaAttackMode::Tower;
-        clickPos = m_attackTowerPos;
-    }
-    if (mode == m_attackMode) {
-        return;
-    }
-    // 保持普攻键按下身份不变，停止旧坐标连点并立即在新坐标重启循环
-    const int key = m_attackKey;
-    stopMobaAttack();
-    m_attackKey = key;
-    startMobaAttackLoop(key, mode, clickPos);
-    syncAttackCursorState();
-}
-
-void InputConvertMoba::handleMobaAttackPress(const KeyMap::KeyMapNode &node, const int key, const Qt::KeyboardModifiers modifiers, const QPointF &localPos)
-{
-    Q_UNUSED(localPos);
-    if (m_attackKey != 0) {
-        stopMobaAttack();
-    }
-    m_attackKey = key;
-    m_attackHoldKey = key;
-    m_attackDragging = false;
-    // 缓存节点坐标/频率，后续按下或松开修饰键时无需重新查表即可切换目标
     const auto &attack = node.data.mobaAttack;
-    m_attackAttackPos = attack.attackPos;
-    m_attackMinionPos = attack.minionPos;
-    m_attackTowerPos = attack.towerPos;
-    m_attackRate = attack.rate;
-    m_attackShiftHeld = modifiers.testFlag(Qt::ShiftModifier);
-    m_attackAltHeld = modifiers.testFlag(Qt::AltModifier);
-
-    if (m_attackShiftHeld) {
-        startMobaAttackLoop(key, MobaAttackMode::Minion, m_attackMinionPos);
-    } else if (m_attackAltHeld) {
-        startMobaAttackLoop(key, MobaAttackMode::Tower, m_attackTowerPos);
-    } else {
-        startMobaAttackLoop(key, MobaAttackMode::Attack, m_attackAttackPos);
-    }
+    AttackGesture::AttackSettings settings;
+    settings.attackPos = attack.attackPos;
+    settings.minionPos = attack.minionPos;
+    settings.towerPos = attack.towerPos;
+    settings.rate = attack.rate;
+    m_attack.pressAttack(key, settings, modifiers.testFlag(Qt::ShiftModifier), modifiers.testFlag(Qt::AltModifier));
     syncAttackCursorState();
 }
 
 void InputConvertMoba::handleMobaAttackRelease(const int key)
 {
-    // 普攻键抬起先清除按住标记；如果此时正在方位拖动（先按普攻再按 Space），
-    // 只记录松开，让 Space 释放时不再恢复循环，不打断当前方位触摸
-    if (m_attackHoldKey == key) {
-        m_attackHoldKey = 0;
-    }
-    if (m_attackKey != key) {
-        return;
-    }
-    // 方位模式抬起拖动触摸；循环模式从集合移除后，由已触发的定时器收尾抬起
-    const bool wasDragging = m_attackDragging;
-    if (wasDragging) {
-        const int id = m_game->m_touchInjector->idForKey(key);
-        if (id >= 0) {
-            m_game->m_touchInjector->upId(id, m_attackEndPos);
-            m_game->m_touchInjector->detachId(id);
-        }
-    } else {
-        m_game->m_burstClickKeySet.remove(key);
-    }
-    m_attackDragging = false;
-    m_attackMode = MobaAttackMode::None;
-    m_attackKey = 0;
-    m_attackBasePos = QPointF();
-    m_attackEndPos = QPointF();
-
-    // Space 抬起时普攻键仍处于按下状态：按当前修饰键恢复对应坐标的循环点击
-    if (wasDragging && m_attackHoldKey != 0) {
-        const int holdKey = m_attackHoldKey;
-        MobaAttackMode mode = MobaAttackMode::Attack;
-        QPointF clickPos = m_attackAttackPos;
-        if (m_attackShiftHeld) {
-            mode = MobaAttackMode::Minion;
-            clickPos = m_attackMinionPos;
-        } else if (m_attackAltHeld) {
-            mode = MobaAttackMode::Tower;
-            clickPos = m_attackTowerPos;
-        }
-        m_attackKey = holdKey;
-        startMobaAttackLoop(holdKey, mode, clickPos);
-    }
+    m_attack.release(key);
     syncAttackCursorState();
 }
 
 void InputConvertMoba::stopMobaAttack()
 {
     // 强制结束当前普攻（切换目标、失焦、重载 keymap 时使用），立即抬起触摸
-    if (m_attackKey != 0) {
-        const int id = m_game->m_touchInjector->idForKey(m_attackKey);
-        if (id >= 0) {
-            m_game->m_touchInjector->upId(id, m_attackEndPos);
-            m_game->m_touchInjector->detachId(id);
-        }
-        m_game->m_burstClickKeySet.remove(m_attackKey);
-    }
-    m_attackDragging = false;
-    m_attackMode = MobaAttackMode::None;
-    m_attackKey = 0;
-    m_attackBasePos = QPointF();
-    m_attackEndPos = QPointF();
+    m_attack.stopAttack();
 }
 
 void InputConvertMoba::resetMobaAttackState()
 {
-    stopMobaAttack();
+    m_attack.resetAttack();
     syncAttackCursorState();
-    m_skillPauseTokens.clear();
-    m_attackHoldKey = 0;
-    m_attackShiftHeld = false;
-    m_attackAltHeld = false;
+    m_wheelCancelButton = Qt::NoButton;
+    m_customTouching = false;
 }
 
 void InputConvertMoba::syncAttackCursorState()
@@ -568,27 +539,15 @@ void InputConvertMoba::syncAttackCursorState()
     if (!m_game) {
         return;
     }
-    m_game->setAttackCursorActive(m_attackKey != 0);
+    m_game->setAttackCursorActive(m_attack.attackActive());
 }
 
 void InputConvertMoba::updateMobaAttackDirection(const QPointF &localPos)
 {
-    if (m_attackMode != MobaAttackMode::MouseDirection || !m_attackDragging) {
-        return;
-    }
-    const QSize showSize = m_game->m_showSize;
-    if (showSize.width() <= 0 || showSize.height() <= 0) {
-        return;
-    }
     // 与技能瞄准共用 calcPerspectiveSkillDistance：拖动距离随鼠标离角色中心距离缩放，避免固定半径放大
     QPointF centerPos(0.5, 0.5);
-    if (m_game->m_keyMap.isValidMobaWheel()) {
-        centerPos = m_game->m_ctrlSteerWheel.mobaWheel.characterCenterPos;
+    if (m_context.keyMap().mobaWheel()) {
+        centerPos = m_context.steerWheel().mobaWheel.characterCenterPos;
     }
-    const QPointF rawPos{ localPos.x() / showSize.width(), localPos.y() / showSize.height() };
-    const QPointF distance = m_game->calcPerspectiveSkillDistance(rawPos, centerPos, m_attackSkillRatio);
-    const QPointF endPos = m_attackBasePos + distance;
-    m_attackEndPos = endPos;
-    const int id = m_game->m_touchInjector->idForKey(m_attackKey);
-    m_game->m_touchInjector->moveId(id, endPos);
+    m_attack.moveAttack(localPos, m_context.showSize(), centerPos);
 }

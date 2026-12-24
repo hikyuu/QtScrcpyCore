@@ -4,7 +4,7 @@
 #include "decoder.h"
 #include "videobuffer.h"
 
-Decoder::Decoder(std::function<void(int, int, uint8_t*, uint8_t*, uint8_t*, int, int, int)> onFrame, QObject *parent)
+Decoder::Decoder(std::function<void(AVFrame *frame)> onFrame, QObject *parent)
     : QObject(parent)
     , m_vb(new VideoBuffer())
     , m_onFrame(onFrame)
@@ -264,8 +264,21 @@ void Decoder::onNewFrame() {
         return;
     }
 
+    AVFrame *retained = av_frame_alloc();
+    if (!retained) {
+        return;
+    }
+
     m_vb->lock();
     const AVFrame *frame = m_vb->consumeRenderedFrame();
-    m_onFrame(frame->width, frame->height, frame->data[0], frame->data[1], frame->data[2], frame->linesize[0], frame->linesize[1], frame->linesize[2]);
+    const int refRc = av_frame_ref(retained, frame);
     m_vb->unLock();
+
+    if (refRc < 0) {
+        av_frame_free(&retained);
+        return;
+    }
+    // 仅增加帧缓冲引用计数，不解码像素拷贝；解锁后解码线程可立即继续复用原 AVFrame，
+    // 回调可在任意线程读取 retained 数据，用完由回调负责 av_frame_free。
+    m_onFrame(retained);
 }

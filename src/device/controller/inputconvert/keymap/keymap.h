@@ -1,5 +1,7 @@
 ﻿#ifndef KEYMAP_H
 #define KEYMAP_H
+
+#include <QDebug>
 #include <QJsonObject>
 #include <QMetaEnum>
 #include <QMultiHash>
@@ -7,16 +9,22 @@
 #include <QPair>
 #include <QPointF>
 #include <QRectF>
+#include <QStringList>
 #include <QVector>
+#include <initializer_list>
+#include <memory>
 #include <utility>
 
 #include "keycodes.h"
 
 #define MAX_DELAY_CLICK_NODES 50
 
-class KeyMap : public QObject
+// 解析后的游戏键位脚本模块。
+// 入口：KeyMap::parse(json) → ParseResult；值由 InputConvertGame 持有并整体替换，
+// MaskWidget / InputConvertMoba / MobaWheelToggleMode 只通过查询接口读取。
+class KeyMap
 {
-    Q_OBJECT
+    Q_GADGET
 
 public:
     enum KeyMapType
@@ -202,33 +210,133 @@ public:
         ~KeyMapNode() {}
     };
 
-    KeyMap(QObject *parent = Q_NULLPTR);
-    virtual ~KeyMap();
+    // 解析后的全局设置；对应节点缺失时查询返回 nullptr。
+    struct MouseMoveSettings
+    {
+        QPointF startPos = QPointF(0.0, 0.0);
+        QPointF speedRatio = QPointF(1.0, 1.0);
+    };
 
-    void loadKeyMap(const QString &json);
-    const KeyMap::KeyMapNode &getKeyMapNode(int key);
-    KeyMapNode getKeyMapNodeKey(int key);
-    const KeyMap::KeyMapNode &getKeyMapNodeMouse(int key);
+    struct SteerWheelSettings
+    {
+        QPointF centerPos = QPointF(0.0, 0.0);
+        double scaleRatio = 0.6;
+        bool simulateWheel = true;
+        bool keepMove = false;
+        bool fixedStick = false;
+    };
 
-    QList<KeyMap::KeyMapNode> getKeyMapNodeByType(KeyMapType type);
+    struct MobaWheelSettings
+    {
+        KeyNode keyNode;
+        KeyNode cancelSkill;
+        KeyNode releaseKey;
+        KeyNode latchKey;
+        QPointF centerPos = QPointF(0.0, 0.0);
+        QPointF wheelPos = QPointF(0.2, 0.75);
+        double speedRatio = 3.0;
+        double skillOffset = 1.0;
+        MobaWheelMouseMode mouseMode = MobaWheelMouseMode::Hold;
+        int directionCombineDelayMs = 100;
+    };
 
-    bool isSwitchOnKeyboard();
-    int getSwitchKey();
+    struct MobaAttackSettings
+    {
+        KeyNode keyNode;
+        KeyNode directionKey;
+        QPointF attackPos = QPointF(0.0, 0.0);
+        QPointF minionPos = QPointF(0.0, 0.0);
+        QPointF towerPos = QPointF(0.0, 0.0);
+        double rate = 10;
+        double skillRatio = 3.3;
+    };
 
-    bool isValidMouseMoveMap();
-    bool isValidSteerWheelMap();
+    struct ParseResult;
 
-    bool isValidMobaWheel();
-    bool isValidMobaAttack();
+    // 脚本顶层元数据：moba 标记与应用包名（packages 支持字符串数组或单个字符串）。
+    struct ScriptMetadata
+    {
+        bool moba = false;
+        QStringList packages;
+    };
 
-    const KeyMap::KeyMapNode &getMouseMoveMap();
-    const KeyMap::KeyMapNode &getSteerWheelMap();
-    const KeyMap::KeyMapNode &getMobaWheelMap();
-    bool getCustomMouseClick() const;
-    QString getCursorStyle() const;
+    KeyMap();
+
+    // 解析入口：结构错误整份拒绝（ok=false，error 非空）；单节点格式错误跳过该节点并记入 warnings。
+    static ParseResult parse(const QString &json);
+
+    // 仅读取顶层元数据、不解析键位节点；供 UI 扫描脚本与自动切换共用。
+    static ScriptMetadata parseMetadata(const QString &json);
+
+    KeyNode switchKey() const;
+    bool customMouseClick() const;
+    QString cursorStyle() const;
+    const MouseMoveSettings *mouseMove() const;
+    const SteerWheelSettings *steerWheel() const;
+    const MobaWheelSettings *mobaWheel() const;
+    const MobaAttackSettings *mobaAttack() const;
+
+    // 唯一 MOBA 判定：顶层 moba 标记或存在 MOBA 节点。
+    bool moba() const;
+    const QStringList &packages() const;
+
+    // 节点查询：返回内部节点的只读指针，缺失时返回 nullptr。
+    const KeyMapNode *nodeForKey(int key) const;
+    const KeyMapNode *nodeForMouseButton(int button) const;
+    // 修饰键查找：按 Ctrl → Shift → Alt → 普通 顺序回退；修饰键自身走普通查找。
+    const KeyMapNode *bindingForKey(int key, Qt::KeyboardModifiers modifiers) const;
+    QVector<const KeyMapNode *> nodesOfType(KeyMapType type) const;
 
 private:
-    // set up the reverse map from key/event event to keyMapNode
+    bool loadFromJson(const QString &json, QString &error);
+
+    // 流式收集单节点警告：析构时写入 m_warnSink 并转发到 qWarning
+    class WarnStream
+    {
+    public:
+        explicit WarnStream(QStringList *sink)
+            : m_sink(sink), m_text(new QString()), m_debug(new QDebug(m_text.get()))
+        {
+        }
+        WarnStream(WarnStream &&other) Q_DECL_NOEXCEPT
+            : m_sink(other.m_sink), m_text(std::move(other.m_text)), m_debug(std::move(other.m_debug))
+        {
+            other.m_sink = nullptr;
+        }
+        ~WarnStream()
+        {
+            if (!m_debug) {
+                return;
+            }
+            m_debug.reset();
+            if (!m_text->isEmpty()) {
+                if (m_sink) {
+                    m_sink->append(*m_text);
+                }
+                qWarning().noquote() << *m_text;
+            }
+        }
+
+        template <typename T>
+        WarnStream &operator<<(T value)
+        {
+            *m_debug << value;
+            return *this;
+        }
+
+    private:
+        Q_DISABLE_COPY(WarnStream)
+        QStringList *m_sink;
+        std::shared_ptr<QString> m_text;
+        std::shared_ptr<QDebug> m_debug;
+    };
+
+    WarnStream warn()
+    {
+        return WarnStream(m_warnSink);
+    }
+
+    // set up the reverse map from key/event event to node index
     void makeReverseMap();
 
     // safe check for base
@@ -276,8 +384,6 @@ private:
 
     bool checkForMobaWheel(const QJsonObject &node);
 
-    void setMobaWheelMapNode(const QJsonObject &node, KeyMapNode mapNode);
-
     void setMobaWheelMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, const KeyMapType &type);
 
     void setMobaSkillMapNode(KeyMapNode &keyMapNode, const QJsonObject &node, KeyMapType type);
@@ -295,31 +401,43 @@ private:
     void setBoost(const QJsonObject &node, KeyMapNode &keyMapNode);
 
 private:
-    static QString s_keyMapPath;
+    static ScriptMetadata metadataFromRoot(const QJsonObject &root);
 
-    QVector<KeyMapNode> m_keyMapNodes;
     KeyNode m_switchKey = { AT_KEY, Qt::Key_QuoteLeft };
     bool m_customMouseClick = false;
     QString m_cursorStyle;
-    // just for return
-    KeyMapNode m_invalidNode;
+    ScriptMetadata m_metadata;
 
-    // steer wheel index
-    int m_idxSteerWheel = -1;
+    bool m_hasMouseMove = false;
+    MouseMoveSettings m_mouseMove;
+    bool m_hasSteerWheel = false;
+    SteerWheelSettings m_steerWheel;
+    bool m_hasMobaWheel = false;
+    MobaWheelSettings m_mobaWheel;
+    bool m_hasMobaAttack = false;
+    MobaAttackSettings m_mobaAttack;
 
-    // moba wheel index
-    int m_idxMobaWheel = -1;
+    // node storage; reverse maps hold indices so copies/moves stay valid
+    QVector<KeyMapNode> m_nodes;
 
-    // mouse move index
-    int m_idxMouseMove = -1;
-
-    // mapping of key/mouse event name to index
+    // mapping of key/mouse event name to node index
     QMetaEnum m_metaEnumKey = QMetaEnum::fromType<Qt::Key>();
     QMetaEnum m_metaEnumMouseButtons = QMetaEnum::fromType<Qt::MouseButtons>();
     QMetaEnum m_metaEnumKeyMapType = QMetaEnum::fromType<KeyMap::KeyMapType>();
     // reverse map of key/mouse event
-    QMultiHash<int, KeyMapNode *> m_rmapKey;
-    QMultiHash<int, KeyMapNode *> m_rmapMouse;
+    QMultiHash<int, int> m_rmapKey;
+    QMultiHash<int, int> m_rmapMouse;
+
+    // non-null only while parse() collects warnings
+    QStringList *m_warnSink = nullptr;
+};
+
+struct KeyMap::ParseResult
+{
+    bool ok = false;
+    KeyMap keyMap;
+    QStringList warnings;
+    QString error;
 };
 
 #endif // KEYMAP_H

@@ -8,14 +8,19 @@
 #include "keymap.h"
 
 class InputConvertGame;
+class GameInputContext;
+class AttackGesture;
 class MobaWheelToggleMode;
 
 class InputConvertMoba : public QObject
 {
     Q_OBJECT
 public:
-    explicit InputConvertMoba(InputConvertGame *game);
+    InputConvertMoba(InputConvertGame *game, GameInputContext &context, AttackGesture &attack);
     ~InputConvertMoba() override;
+
+    // 按键侧 MOBA 交互的唯一入口：按固定顺序处理方位键 → 普攻修饰键 → 轮盘修饰键
+    bool handleMobaInteractionKey(const QKeyEvent *from);
 
     bool processMobaWheel(const QMouseEvent *from);
     void stopMobaWheel();
@@ -26,8 +31,8 @@ public:
     void onStopMobaWheelTimer();
 
     bool processMobaWheelKey(const QKeyEvent *from);
+    bool handleMobaWheelModifierKey(const QKeyEvent *from); // Ctrl 按住期间锁存轮盘方向，松开恢复
     void resetToggleState();
-    void clearSkillPauseToken(int key);
 
     // KMT_MOBA_ATTACK：普通攻击本体（循环点击）与按住时的鼠标方位映射
     bool processMobaAttackMouse(const QMouseEvent *from, const KeyMap::KeyMapNode &node);
@@ -40,40 +45,22 @@ public:
 private:
     bool processMobaWheelHold(const QMouseEvent *from);
     bool tryCancelMobaSkill(const QMouseEvent *from);
+    bool tryCancelMobaSkillByKey(const QKeyEvent *from);
+    bool isMobaSkillAiming() const;
+    void cancelMobaSkill(const KeyMap::KeyNode &cancelSkill);
 
-    enum class MobaAttackMode
-    {
-        None,
-        Attack,
-        Minion,
-        Tower,
-        MouseDirection,
-    };
-
-    void handleMobaAttackPress(const KeyMap::KeyMapNode &node, int key, Qt::KeyboardModifiers modifiers, const QPointF &localPos);
+    void handleMobaAttackPress(const KeyMap::KeyMapNode &node, int key, Qt::KeyboardModifiers modifiers);
     void handleMobaAttackRelease(int key);
-    void startMobaAttackLoop(int key, MobaAttackMode mode, const QPointF &clickPos); // 在指定坐标启动/重启连点循环
-    void switchMobaAttackTarget(); // 普攻保持按下时根据当前修饰键切换循环目标
     void updateMobaAttackDirection(const QPointF &localPos);
     void syncAttackCursorState(); // 把当前是否处于普攻状态同步给手机端指针样式
 
+    GameInputContext &m_context;
     InputConvertGame *m_game;
+    AttackGesture &m_attack;
     MobaWheelToggleMode *m_toggle = nullptr;
 
-    int m_attackKey = 0;     // 当前正在注入触摸的键：普攻键或方位键，0 表示无活动触摸
-    int m_attackHoldKey = 0; // 当前仍被按住的普攻键，用于方位键松开后恢复循环点击
-    MobaAttackMode m_attackMode = MobaAttackMode::None;
-    bool m_attackDragging = false; // true=方位拖动模式，false=循环点击模式
-    bool m_attackShiftHeld = false;
-    bool m_attackAltHeld = false;
-    QPointF m_attackAttackPos; // 缓存当前普攻节点坐标，修饰键切换时复用
-    QPointF m_attackMinionPos;
-    QPointF m_attackTowerPos;
-    double m_attackRate = 10;
-    QPointF m_attackBasePos;
-    QPointF m_attackEndPos;
-    double m_attackSkillRatio = 3.3;
-    QMap<int, quint64> m_skillPauseTokens;
+    Qt::MouseButton m_wheelCancelButton = Qt::NoButton; // 轮盘键用于取消施法后，抬起时不再进入轮盘逻辑
+    bool m_customTouching = false; // Ctrl+左键注入的触摸是否仍按住（用于拖拽移动与抬起）
 };
 
 #endif // INPUTCONVERTMOBA_H

@@ -6,23 +6,43 @@
 #include <QMutex>
 #include <QPainterPath>
 #include <QPointF>
+#include <QPointer>
 #include <QQueue>
 #include <QScreen>
 #include <QTimer>
 #include <QWidget>
 
+#include <memory>
+
 #include "inputconvertnormal.h"
 #include "keymap.h"
-#include "maskwidget.h"
-#include "touchinjectoradapter.h"
 #include "touchmanager.h"
 #include "inputconvertgame_utils.h"
+#include "game/gameinputcontext.h"
+#include "../../mouse/cursorstate.h"
 
 #define MULTI_TOUCH_MAX_NUM 10
 const int MAX_HISTORY = 3; // 保留最近3个点
 
+class Controller;
 class InputConvertMoba;
-class MobaWheelToggleMode;
+class AttackGesture;
+
+// 生产环境的 TouchSink：把 TouchManager 的语义事件编码为 ControlMsg 并投递到 Controller。
+class ControllerTouchSink : public TouchSink
+{
+public:
+    explicit ControllerTouchSink(Controller *controller);
+    ~ControllerTouchSink() override;
+
+    void injectTouch(quint64 id,
+                     AndroidMotioneventAction action,
+                     const QRect &position,
+                     float pressure) override;
+
+private:
+    QPointer<Controller> m_controller;
+};
 
 class InputConvertGame : public InputConvertNormal
 {
@@ -41,6 +61,12 @@ public:
     virtual void keyEvent(const QKeyEvent *from, const QSize &frameSize, const QSize &showSize);
 
     virtual bool isCurrentCustomKeymap();
+
+    const KeyMap *keyMap() const override;
+
+    // 与 rawMouseEvent 的生效条件保持一致：仅在自定义键位、非准心模式且有鼠标移动映射时
+    // 才需要系统级原始鼠标输入
+    bool needsRawMouseInput() override;
 
     void loadKeyMap(const QString &json);
 
@@ -119,18 +145,17 @@ private slots:
     void onWheelUpTimer();
 
 private:
+    // 与 MOBA 协作模块共享的交互状态与操作，取代原先的 friend 访问
+    GameInputContext m_context;
 #include "inputconvertgame_vars.h"
 
     // MOBA helper module
     InputConvertMoba *m_moba = nullptr;
 
-    friend class InputConvertMoba;
-    friend class MobaWheelToggleMode;
-
     void processRotaryTable(const KeyMap::KeyMapNode &node, const QKeyEvent *constpos);
     void switchMouse(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-    void processDualMode(KeyMap::KeyMapNode &node, const QKeyEvent *from);
-    void processType(KeyMap::KeyMapNode node, const QKeyEvent *from);
+    void processDualMode(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
+    void processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
     void setMousePos(bool b, const KeyMap::KeyMapNode &node);
 
     void processPressRelease(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
@@ -152,13 +177,7 @@ private:
 
     void processMobaSkill(const KeyMap::KeyMapNode &node, const QKeyEvent *pEvent);
 
-    void processBurstClick(const KeyMap::KeyMapNode &node, int key, bool press);
-
     void processKeyBoardBurstClick(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-
-    void cycleClick(QPointF pos, int clickInterval, int i1);
-
-    void stopMobaWheel();
 
     void onResetMoveTimer();
 
@@ -169,16 +188,9 @@ private:
     QTimer *ensureDragDelayTimer();
     void clearDragDelayTimer();
 
-    // 技能交互期间暂停普攻连点并释放当前活动普攻触摸
-    quint64 beginSkillInteraction(int key);
-    void endSkillInteraction(int key, quint64 token);
-    // 按基础键无条件清理暂停状态，避免按下/抬起映射到不同节点时 token 残留
-    void clearSkillInteraction(int key);
-    void releaseActiveBurstTouches();
-    bool isBurstClickPaused() const;
     bool isMobaKeymap();
 
-    KeyMap::KeyMapNode getNode(const QKeyEvent *from);
+    const KeyMap::KeyMapNode &getNode(const QKeyEvent *from);
 
     bool checkBoundary(const QPointF &currentConvertPos) const;
 
@@ -187,22 +199,11 @@ private:
 
     void generateArcPath(const QPointF &start, const QPointF &end);
 
-    static void getDelayQueue(
-        QQueue<QPointF> &queuePos,
-        QQueue<quint32> &queueTimer,
-        bool detect,
-        quint32 stepTimer,
-        quint32 randomTimer,
-        int endFrame,
-        const QPainterPath &path);
-
     void updatePosition(const QPointF &newPos);
 
     bool checkOutOfBoundary(const QPoint &pos, int oneOfSevenWidth, int oneOfSevenHeight) const;
 
     void activated(bool isActive) override;
-
-    void keyboard(void *pVoid) override;
 
     void prepareToDelete() override;    
 
@@ -212,7 +213,10 @@ private:
 
     void onLoopTimer();
 
-    static QPointF calcPerspectiveSkillDistance(const QPointF &rawPos, const QPointF &centerPos, double skillRatio);
+    // 8ms 循环按需启停：仅在有等待处理的交互状态时运行
+    void ensureLoopTimerRunning();
+    void stopLoopTimerIfIdle();
+    bool hasPendingLoopWork() const;
 };
 
 #endif // INPUTCONVERTGAME_H
