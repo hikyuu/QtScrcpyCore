@@ -38,6 +38,7 @@ public:
     void kill();
     QStringList arguments();
     QStringList getDevicesSerialFromStdOut();
+    QString getDeviceStateFromStdOut(const QString &serial);
     QString getDeviceIPFromStdOut();
     QString getDeviceIPByIpFromStdOut();
     QString getStdOut();

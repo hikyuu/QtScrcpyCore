@@ -5,6 +5,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QJsonValue>
+
+#include <cmath>
 
 namespace mouseprotocol
 {
@@ -37,6 +40,16 @@ QByteArray encodeCursorPacket(const EncodedCursor &cursor)
     return encodeCursorPacket(cursor.x, cursor.y, encodeCursorFlags(cursor.hideCursor, cursor.lolCursor, cursor.attackCursor));
 }
 
+QByteArray encodePingPacket(const quint32 sequence)
+{
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream << sequence << quint32(0) << quint32(kCursorFlagPing | kCursorFlagKeepAlive);
+    Q_ASSERT(data.size() == kCursorPacketSize);
+    return data;
+}
+
 ForegroundLineResult parseForegroundLine(const QByteArray &line)
 {
     ForegroundLineResult result;
@@ -62,13 +75,42 @@ ForegroundLineResult parseForegroundLine(const QByteArray &line)
     return result;
 }
 
-QVector<QString> extractForegroundPackages(QByteArray &buffer,
-                                           QString &lastPackage,
-                                           const QByteArray &data,
-                                           const int maxBufferSize)
+PongLineResult parsePongLine(const QByteArray &line)
+{
+    PongLineResult result;
+    const QByteArray trimmed = line.trimmed();
+    if (trimmed.isEmpty()) {
+        return result;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        return result;
+    }
+    const QJsonObject obj = doc.object();
+    if (obj.value(QStringLiteral("type")).toString() != QStringLiteral("pong")) {
+        return result;
+    }
+    const QJsonValue seqValue = obj.value(QStringLiteral("seq"));
+    if (!seqValue.isDouble()) {
+        return result;
+    }
+    const double seq = seqValue.toDouble();
+    if (seq < 0.0 || seq > 4294967295.0 || std::floor(seq) != seq) {
+        return result;
+    }
+    result.valid = true;
+    result.sequence = static_cast<quint32>(seq);
+    return result;
+}
+
+IncomingLineEvents processIncomingLines(QByteArray &buffer,
+                                        QString &lastPackage,
+                                        const QByteArray &data,
+                                        const int maxBufferSize)
 {
     buffer.append(data);
-    QVector<QString> changed;
+    IncomingLineEvents events;
     for (;;) {
         const int newline = buffer.indexOf('\n');
         if (newline < 0) {
@@ -79,17 +121,30 @@ QVector<QString> extractForegroundPackages(QByteArray &buffer,
         if (line.trimmed().isEmpty()) {
             continue;
         }
+        const PongLineResult pong = parsePongLine(line);
+        if (pong.valid) {
+            events.pongSequences.append(pong.sequence);
+            continue;
+        }
         const ForegroundLineResult parsed = parseForegroundLine(line);
         if (!parsed.valid || parsed.package == lastPackage) {
             continue;
         }
         lastPackage = parsed.package;
-        changed.append(parsed.package);
+        events.foregroundPackages.append(parsed.package);
     }
     if (buffer.size() > maxBufferSize) {
         buffer.clear();
     }
-    return changed;
+    return events;
+}
+
+QVector<QString> extractForegroundPackages(QByteArray &buffer,
+                                           QString &lastPackage,
+                                           const QByteArray &data,
+                                           const int maxBufferSize)
+{
+    return processIncomingLines(buffer, lastPackage, data, maxBufferSize).foregroundPackages;
 }
 
 } // namespace mouseprotocol

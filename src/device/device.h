@@ -81,6 +81,7 @@ namespace qsc
         const KeyMap *keyMap() const override;
         void setGameMapEnabled(bool enabled) override;
         QString getForegroundPackage() override;
+        QJsonObject runLatencyDiagnostics(int probes, int timeoutMs, QString *error) override;
 
     signals:
         void onMouseEvent(const QMouseEvent *pEvent, const QSize size, const QSize qSize);

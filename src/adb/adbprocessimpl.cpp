@@ -2,12 +2,71 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QPair>
 #include <QProcess>
+#include <QRegExp>
+#include <QRegularExpression>
+#include <QVector>
 
 #include "adbprocessimpl.h"
 
 QString AdbProcessImpl::s_adbPath = "";
 extern QString g_adbPath;
+
+namespace {
+
+QStringList splitNonEmpty(const QString &text, const QRegExp &pattern)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    return text.split(pattern, Qt::SkipEmptyParts);
+#else
+    return text.split(pattern, QString::SkipEmptyParts);
+#endif
+}
+
+QVector<QPair<QString, QString>> parseDeviceEntries(const QString &output)
+{
+    QVector<QPair<QString, QString>> entries;
+    const QRegExp lineSep(QStringLiteral("\\r?\\n"));
+    const QRegExp fieldSep(QStringLiteral("\\s+"));
+    const QStringList lines = splitNonEmpty(output, lineSep);
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1String("List of devices"))
+            || trimmed.startsWith(QLatin1Char('*'))) {
+            continue;
+        }
+        const QStringList parts = splitNonEmpty(trimmed, fieldSep);
+        if (parts.size() >= 2) {
+            entries.append(qMakePair(parts.at(0), parts.at(1)));
+        }
+    }
+    return entries;
+}
+
+QString extractWlanIPv4(const QString &output)
+{
+    if (output.isEmpty()) {
+        return QString();
+    }
+    // 多接口输出时优先看 wlan0 段，避免误取 lo / eth0 的地址
+    QString text = output;
+    const int wlanIndex = text.indexOf(QStringLiteral("wlan0"), 0, Qt::CaseInsensitive);
+    if (wlanIndex > 0) {
+        text = text.mid(wlanIndex);
+    }
+    // 兼容旧版 `inet addr:192.168.x.x`、新版 `inet 192.168.x.x` 及带前缀长度 `inet 192.168.x.x/24`
+    static const QRegularExpression inetRe(
+        QStringLiteral("\\binet\\s+(?:addr:)?(\\d{1,3}(?:\\.\\d{1,3}){3})"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = inetRe.match(text);
+    if (!match.hasMatch()) {
+        return QString();
+    }
+    return match.captured(1);
+}
+
+} // namespace
 
 AdbProcessImpl::AdbProcessImpl(QObject *parent) : QProcess(parent)
 {
@@ -64,15 +123,15 @@ void AdbProcessImpl::initSignals()
     });
 
     connect(this, &QProcess::readyReadStandardError, this, [this]() {
-        QString tmp = QString::fromUtf8(readAllStandardError()).trimmed();
+        const QString tmp = QString::fromUtf8(readAllStandardError());
         m_errorOutput += tmp;
-        qWarning() << QString("AdbProcessImpl::error:%1").arg(tmp).toStdString().data();
+        qWarning() << QString("AdbProcessImpl::error:%1").arg(tmp.trimmed()).toStdString().data();
     });
 
     connect(this, &QProcess::readyReadStandardOutput, this, [this]() {
-        QString tmp = QString::fromUtf8(readAllStandardOutput()).trimmed();
+        const QString tmp = QString::fromUtf8(readAllStandardOutput());
         m_standardOutput += tmp;
-        qInfo() << QString("AdbProcessImpl::out:%1").arg(tmp).toStdString().data();
+        qInfo() << QString("AdbProcessImpl::out:%1").arg(tmp.trimmed()).toStdString().data();
     });
 
     connect(this, &QProcess::started, this, [this]() { emit adbProcessImplResult(qsc::AdbProcess::AER_SUCCESS_START); });
@@ -116,58 +175,34 @@ QStringList AdbProcessImpl::getDevicesSerialFromStdOut()
 {
     // get devices serial by adb devices
     QStringList serials;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-    QStringList devicesInfoList = m_standardOutput.split(QRegExp("\r\n|\n"), Qt::SkipEmptyParts);
-#else
-    QStringList devicesInfoList = m_standardOutput.split(QRegExp("\r\n|\n"), QString::SkipEmptyParts);
-#endif
-    for (QString deviceInfo : devicesInfoList) {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-        QStringList deviceInfos = deviceInfo.split(QRegExp("\t"), Qt::SkipEmptyParts);
-#else
-        QStringList deviceInfos = deviceInfo.split(QRegExp("\t"), QString::SkipEmptyParts);
-#endif
-        if (2 == deviceInfos.count() && 0 == deviceInfos[1].compare("device")) {
-            serials << deviceInfos[0];
+    const QVector<QPair<QString, QString>> entries = parseDeviceEntries(m_standardOutput);
+    for (const QPair<QString, QString> &entry : entries) {
+        if (0 == entry.second.compare(QStringLiteral("device"))) {
+            serials << entry.first;
         }
     }
     return serials;
 }
 
+QString AdbProcessImpl::getDeviceStateFromStdOut(const QString &serial)
+{
+    const QVector<QPair<QString, QString>> entries = parseDeviceEntries(m_standardOutput);
+    for (const QPair<QString, QString> &entry : entries) {
+        if (entry.first == serial) {
+            return entry.second;
+        }
+    }
+    return QString();
+}
+
 QString AdbProcessImpl::getDeviceIPFromStdOut()
 {
-    QString ip = "";
-#if 0
-    QString strIPExp = "inet [\\d.]*";
-    QRegExp ipRegExp(strIPExp, Qt::CaseInsensitive);
-    if (ipRegExp.indexIn(m_standardOutput) != -1) {
-        ip = ipRegExp.cap(0);
-        ip = ip.right(ip.size() - 5);
-    }
-#else
-    QString strIPExp = "inet addr:[\\d.]*";
-    QRegExp ipRegExp(strIPExp, Qt::CaseInsensitive);
-    if (ipRegExp.indexIn(m_standardOutput) != -1) {
-        ip = ipRegExp.cap(0);
-        ip = ip.right(ip.size() - 10);
-    }
-#endif
-
-    return ip;
+    return extractWlanIPv4(m_standardOutput);
 }
 
 QString AdbProcessImpl::getDeviceIPByIpFromStdOut()
 {
-    QString ip = "";
-
-    QString strIPExp = "wlan0    inet [\\d.]*";
-    QRegExp ipRegExp(strIPExp, Qt::CaseInsensitive);
-    if (ipRegExp.indexIn(m_standardOutput) != -1) {
-        ip = ipRegExp.cap(0);
-        ip = ip.right(ip.size() - 14);
-    }
-    qDebug() << "get ip: " << ip;
-    return ip;
+    return extractWlanIPv4(m_standardOutput);
 }
 
 QString AdbProcessImpl::getStdOut()

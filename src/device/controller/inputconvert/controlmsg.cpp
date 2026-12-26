@@ -27,6 +27,37 @@ ControlMsg::~ControlMsg()
     }
 }
 
+void ControlMsg::setLatencyTimes(qint64 startNs, qint64 enqueueNs)
+{
+    m_latencyStartNs = startNs;
+    m_latencyEnqueueNs = enqueueNs;
+}
+
+bool ControlMsg::isTouchMove() const
+{
+    return m_data.type == CMT_INJECT_TOUCH && m_data.injectTouch.action == AMOTION_EVENT_ACTION_MOVE;
+}
+
+bool ControlMsg::canCoalesceTouchMove(const ControlMsg &newer) const
+{
+    if (!isTouchMove() || !newer.isTouchMove()) {
+        return false;
+    }
+    return m_data.injectTouch.id == newer.m_data.injectTouch.id
+           && m_data.injectTouch.actionButtons == newer.m_data.injectTouch.actionButtons
+           && m_data.injectTouch.buttons == newer.m_data.injectTouch.buttons;
+}
+
+qint64 ControlMsg::latencyStartNs() const
+{
+    return m_latencyStartNs;
+}
+
+qint64 ControlMsg::latencyEnqueueNs() const
+{
+    return m_latencyEnqueueNs;
+}
+
 void ControlMsg::setInjectKeycodeMsgData(AndroidKeyeventAction action, AndroidKeycode keycode, quint32 repeat, AndroidMetastate metastate)
 {
     m_data.injectKeycode.action = action;

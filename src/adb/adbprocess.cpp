@@ -61,6 +61,11 @@ QStringList AdbProcess::getDevicesSerialFromStdOut()
     return m_adbImpl->getDevicesSerialFromStdOut();
 }
 
+QString AdbProcess::getDeviceStateFromStdOut(const QString &serial)
+{
+    return m_adbImpl->getDeviceStateFromStdOut(serial);
+}
+
 QString AdbProcess::getDeviceIPFromStdOut()
 {
     return m_adbImpl->getDeviceIPFromStdOut();

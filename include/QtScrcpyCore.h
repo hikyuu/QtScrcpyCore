@@ -1,4 +1,5 @@
 #pragma once
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QStringList>
@@ -198,6 +199,16 @@ namespace qsc
         }
         virtual void setGameMapEnabled(bool enabled) = 0;
         virtual QString getForegroundPackage() = 0;
+        // 采集键鼠/控制消息阶段时延，并按需执行 probes 次设备侧控制通道回环探测
+        virtual QJsonObject runLatencyDiagnostics(int probes, int timeoutMs, QString *error)
+        {
+            Q_UNUSED(probes);
+            Q_UNUSED(timeoutMs);
+            if (error) {
+                *error = QStringLiteral("latency diagnostics not supported");
+            }
+            return QJsonObject();
+        }
     };
 
     class IDeviceManage : public QObject

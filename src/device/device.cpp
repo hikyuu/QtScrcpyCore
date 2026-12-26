@@ -124,6 +124,59 @@ QString Device::getForegroundPackage()
     return m_lastForegroundPackage;
 }
 
+QJsonObject Device::runLatencyDiagnostics(int probes, int timeoutMs, QString *error)
+{
+    if (error) {
+        error->clear();
+    }
+    if (probes < 0) {
+        probes = 0;
+    }
+    if (probes > 100) {
+        probes = 100;
+    }
+    if (timeoutMs < 100) {
+        timeoutMs = 100;
+    }
+    if (timeoutMs > 10000) {
+        timeoutMs = 10000;
+    }
+
+    QJsonObject host;
+    if (m_controller) {
+        host = m_controller->hostLatencyReport();
+    }
+
+    QVector<qint64> rttNs;
+    QString loopbackError;
+    if (probes > 0) {
+        if (!m_mouse) {
+            loopbackError = QStringLiteral("mouse-cursor loopback channel unavailable");
+        } else {
+            m_mouse->runLoopbackProbe(probes, timeoutMs, &rttNs, &loopbackError);
+        }
+    }
+    const int received = rttNs.size();
+
+    QJsonObject loopback;
+    loopback.insert("requested", probes);
+    loopback.insert("received", received);
+    loopback.insert("lost", probes > received ? (probes - received) : 0);
+    loopback.insert("timeoutMs", timeoutMs);
+    loopback.insert("rtt", qsc::latencyStatsToJson(qsc::InputLatencyMetrics::summarize(rttNs)));
+
+    QJsonObject report;
+    report.insert("host", host);
+    report.insert("loopback", loopback);
+    if (!loopbackError.isEmpty()) {
+        report.insert("error", loopbackError);
+        if (error) {
+            *error = loopbackError;
+        }
+    }
+    return report;
+}
+
 const KeyMap *Device::keyMap() const
 {
     if (!m_controller) {

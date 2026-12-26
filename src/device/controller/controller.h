@@ -3,15 +3,20 @@
 #define CONTROLLER_H
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QQueue>
 
+#include <memory>
+
 #include "inputconvertbase.h"
+#include "inputlatency.h"
 
 class QTcpSocket;
 class QThread;
+class QTimer;
 class Receiver;
 class InputConvertBase;
 class DeviceMsg;
@@ -24,7 +29,7 @@ class ControlChannel : public QObject
 {
     Q_OBJECT
 public:
-    explicit ControlChannel(QObject *parent = Q_NULLPTR);
+    explicit ControlChannel(std::shared_ptr<qsc::InputLatencyMetrics> metrics, QObject *parent = Q_NULLPTR);
     ~ControlChannel();
 
     // 任意线程可调用：按调用顺序入队，由工作线程批量序列化并写出
@@ -40,14 +45,28 @@ signals:
     void bytesReceived(const QByteArray &data);
 
 private:
+    struct Stats
+    {
+        quint64 posted = 0;
+        quint64 touchMoves = 0;
+        quint64 mergedMoves = 0;
+        quint64 writeBatches = 0;
+        quint64 writtenMsgs = 0;
+        quint64 bytesWritten = 0;
+    };
+
     void onReadyRead();
     void destroySocket();
     void clearQueue();
+    void logStats();
 
     QMutex m_mutex;
     QQueue<ControlMsg *> m_queue;
     bool m_drainScheduled = false;
     QTcpSocket *m_socket = Q_NULLPTR; // 仅工作线程访问
+    QTimer *m_statsTimer = Q_NULLPTR;
+    Stats m_stats; // 受 m_mutex 保护
+    std::shared_ptr<qsc::InputLatencyMetrics> m_latency;
 };
 
 class Controller : public QObject
@@ -63,6 +82,8 @@ public:
     void attachControlSocket(QTcpSocket *socket);
     void closeControlSocket();
     void test(QRect rc);
+    // 读取当前设备已累计的键鼠/控制消息阶段时延统计（host 节点）
+    QJsonObject hostLatencyReport() const;
 
     void updateScript(const QString &gameScript = "");
     void setGameMapEnabled(bool enabled);
@@ -121,7 +142,11 @@ private:
     QThread *m_controlThread = Q_NULLPTR;
     ControlChannel *m_controlChannel = Q_NULLPTR;
     QByteArray m_controlReadBuffer;
+    std::shared_ptr<qsc::InputLatencyMetrics> m_latency;
 
+    // 输入事件埋点上下文：GUI 事件入口时间戳，同步传给本次产生的 ControlMsg
+    bool m_inputTraceActive = false;
+    qint64 m_inputTraceStartNs = -1;
 };
 
 #endif // CONTROLLER_H

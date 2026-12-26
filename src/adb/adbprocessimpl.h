@@ -22,6 +22,7 @@ public:
     bool isRunning();
     void setShowTouchesEnabled(const QString &serial, bool enabled);
     QStringList getDevicesSerialFromStdOut();
+    QString getDeviceStateFromStdOut(const QString &serial);
     QString getDeviceIPFromStdOut();
     QString getDeviceIPByIpFromStdOut();
     QString getStdOut();

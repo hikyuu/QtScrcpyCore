@@ -1,8 +1,11 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDebug>
+#include <QJsonObject>
 #include <QThread>
 #include <QTcpSocket>
+#include <QTimer>
+#include <QVector>
 
 #include "controller.h"
 #include "controlmsg.h"
@@ -11,7 +14,44 @@
 #include "receiver.h"
 #include "videosocket.h"
 
-ControlChannel::ControlChannel(QObject *parent) : QObject(parent) {}
+namespace
+{
+
+const int kStatsLogIntervalMs = 5 * 60 * 1000;
+
+// 在一次输入处理期间激活埋点上下文，保证异常/提前返回也能恢复
+class InputTraceScope
+{
+public:
+    InputTraceScope(bool &active, qint64 &startNs)
+        : m_active(active), m_startNs(startNs), m_prevActive(active), m_prevStart(startNs)
+    {
+        m_active = true;
+        m_startNs = qsc::monotonicNanos();
+    }
+
+    ~InputTraceScope()
+    {
+        m_active = m_prevActive;
+        m_startNs = m_prevStart;
+    }
+
+private:
+    bool &m_active;
+    qint64 &m_startNs;
+    bool m_prevActive;
+    qint64 m_prevStart;
+};
+
+} // namespace
+
+ControlChannel::ControlChannel(std::shared_ptr<qsc::InputLatencyMetrics> metrics, QObject *parent)
+    : QObject(parent), m_latency(metrics)
+{
+    m_statsTimer = new QTimer(this);
+    m_statsTimer->setInterval(kStatsLogIntervalMs);
+    connect(m_statsTimer, &QTimer::timeout, this, &ControlChannel::logStats);
+}
 
 ControlChannel::~ControlChannel()
 {
@@ -27,7 +67,19 @@ void ControlChannel::post(ControlMsg *msg)
     bool needSchedule = false;
     {
         QMutexLocker locker(&m_mutex);
-        m_queue.enqueue(msg);
+        ++m_stats.posted;
+        // 同一指针连续入队的触摸 MOVE 只保留最新位置：旧的尚未写出，丢弃不会改变最终状态，
+        // 可避免高回报率鼠标/长按拖动在通道积压时形成滞后的移动队列。
+        if (msg->isTouchMove()) {
+            ++m_stats.touchMoves;
+        }
+        if (!m_queue.isEmpty() && m_queue.last() && m_queue.last()->canCoalesceTouchMove(*msg)) {
+            delete m_queue.last();
+            m_queue.last() = msg;
+            ++m_stats.mergedMoves;
+        } else {
+            m_queue.enqueue(msg);
+        }
         if (!m_drainScheduled) {
             m_drainScheduled = true;
             needSchedule = true;
@@ -49,10 +101,16 @@ void ControlChannel::adoptSocket(QTcpSocket *socket)
     if (m_socket->bytesAvailable() > 0) {
         onReadyRead();
     }
+    if (m_statsTimer && !m_statsTimer->isActive()) {
+        m_statsTimer->start();
+    }
 }
 
 void ControlChannel::closeSocket()
 {
+    if (m_statsTimer) {
+        m_statsTimer->stop();
+    }
     clearQueue();
     destroySocket();
 }
@@ -64,28 +122,95 @@ void ControlChannel::dispose()
 
 void ControlChannel::drainQueue()
 {
+    struct BatchItem
+    {
+        ControlMsg *msg;
+        qint64 dequeueNs;
+    };
+    struct TraceSample
+    {
+        qint64 startNs;
+        qint64 enqueueNs;
+        qint64 dequeueNs;
+    };
+    // 一次最多合并 64 条消息写出，避免极端积压时单次序列化/写入过大而拉高后续输入延迟
+    constexpr int kMaxBatchMessages = 64;
+
     for (;;) {
-        ControlMsg *msg = Q_NULLPTR;
+        QVector<BatchItem> batch;
         {
             QMutexLocker locker(&m_mutex);
             if (m_queue.isEmpty()) {
                 m_drainScheduled = false;
                 return;
             }
-            msg = m_queue.dequeue();
+            const int count = qMin(m_queue.size(), kMaxBatchMessages);
+            batch.reserve(count);
+            for (int i = 0; i < count; ++i) {
+                ControlMsg *msg = m_queue.dequeue();
+                batch.append({ msg, qsc::monotonicNanos() });
+            }
         }
-        if (!msg) {
-            continue;
+
+        QByteArray payload;
+        QVector<TraceSample> traces;
+        traces.reserve(batch.size());
+        quint64 sentMessages = 0;
+        for (const BatchItem &item : batch) {
+            ControlMsg *msg = item.msg;
+            if (!msg) {
+                continue;
+            }
+            const qint64 traceStartNs = msg->latencyStartNs();
+            const qint64 traceEnqueueNs = msg->latencyEnqueueNs();
+            const QByteArray data = msg->serializeData();
+            delete msg;
+            if (data.isEmpty()) {
+                continue;
+            }
+            payload.append(data);
+            ++sentMessages;
+            if (traceStartNs >= 0 && traceEnqueueNs >= 0) {
+                traces.append({ traceStartNs, traceEnqueueNs, item.dequeueNs });
+            }
         }
-        const QByteArray data = msg->serializeData();
-        delete msg;
-        if (data.isEmpty()) {
+        if (payload.isEmpty()) {
             continue;
         }
         if (m_socket && m_socket->state() == QAbstractSocket::ConnectedState) {
-            m_socket->write(data);
+            // 队列中已有消息合并成单次 write + flush，不增加等待，仅减少系统调用与小包数量
+            m_socket->write(payload);
+            m_socket->flush();
+            const qint64 writeNs = qsc::monotonicNanos();
+            {
+                QMutexLocker locker(&m_mutex);
+                ++m_stats.writeBatches;
+                m_stats.writtenMsgs += sentMessages;
+                m_stats.bytesWritten += static_cast<quint64>(payload.size());
+            }
+            if (m_latency) {
+                for (const TraceSample &trace : traces) {
+                    m_latency->recordLocal(trace.startNs, trace.enqueueNs, trace.dequeueNs, writeNs);
+                }
+            }
         }
     }
+}
+
+void ControlChannel::logStats()
+{
+    Stats snapshot;
+    {
+        QMutexLocker locker(&m_mutex);
+        snapshot = m_stats;
+        m_stats = Stats();
+    }
+    qInfo().nospace() << "ControlChannel stats (5min): posted=" << snapshot.posted
+                      << " touchMoves=" << snapshot.touchMoves
+                      << " mergedMoves=" << snapshot.mergedMoves
+                      << " writeBatches=" << snapshot.writeBatches
+                      << " writtenMsgs=" << snapshot.writtenMsgs
+                      << " bytesWritten=" << snapshot.bytesWritten;
 }
 
 void ControlChannel::onReadyRead()
@@ -126,8 +251,9 @@ Controller::Controller(QString gameScript, QObject *parent)
     m_receiver = new Receiver(this);
     Q_ASSERT(m_receiver);
 
+    m_latency = std::make_shared<qsc::InputLatencyMetrics>();
     m_controlThread = new QThread;
-    m_controlChannel = new ControlChannel;
+    m_controlChannel = new ControlChannel(m_latency);
     m_controlChannel->moveToThread(m_controlThread);
     connect(m_controlChannel, &ControlChannel::bytesReceived, this, &Controller::onControlBytesReceived, Qt::QueuedConnection);
     m_controlThread->start();
@@ -161,6 +287,10 @@ void Controller::postControlMsg(ControlMsg *controlMsg)
 {
     if (!controlMsg) {
         return;
+    }
+    // 只有从键鼠输入入口同步产生的控制消息才打上输入埋点；其它后台控制消息不计入
+    if (m_inputTraceActive && controlMsg->latencyStartNs() < 0) {
+        controlMsg->setLatencyTimes(m_inputTraceStartNs, qsc::monotonicNanos());
     }
     if (m_controlChannel) {
         m_controlChannel->post(controlMsg);
@@ -236,6 +366,25 @@ void Controller::test(QRect rc)
     controlMsg->setInjectTouchMsgData(
         static_cast<quint64>(POINTER_ID_MOUSE), AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_BUTTON_PRIMARY, AMOTION_EVENT_BUTTON_PRIMARY, rc, 1.0f);
     postControlMsg(controlMsg);
+}
+
+QJsonObject Controller::hostLatencyReport() const
+{
+    QJsonObject host;
+    if (!m_latency) {
+        return host;
+    }
+    host.insert("traced", static_cast<double>(m_latency->localCount()));
+    const qsc::LatencyStats totalStats = m_latency->localTotalStats();
+    host.insert("samples", totalStats.count);
+
+    QJsonObject stages;
+    stages.insert("guiToEnqueue", qsc::latencyStatsToJson(m_latency->inputToEnqueueStats()));
+    stages.insert("queueWait", qsc::latencyStatsToJson(m_latency->queueWaitStats()));
+    stages.insert("serializeWrite", qsc::latencyStatsToJson(m_latency->serializeWriteStats()));
+    stages.insert("total", qsc::latencyStatsToJson(totalStats));
+    host.insert("stages", stages);
+    return host;
 }
 
 void Controller::updateScript(const QString &gameScript)
@@ -445,12 +594,14 @@ void Controller::setScreenPowerMode(ControlMsg::ScreenPowerMode mode)
 void Controller::mouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize)
 {
     if (m_inputConvert) {
+        InputTraceScope trace(m_inputTraceActive, m_inputTraceStartNs);
         m_inputConvert->mouseEvent(from, frameSize, showSize);
     }
 }
 
 void Controller::rawMouseEvent(int dx, int dy, DWORD buttons){
     if (m_inputConvert) {
+        InputTraceScope trace(m_inputTraceActive, m_inputTraceStartNs);
         m_inputConvert->rawMouseEvent(dx, dy, buttons);
     }
 };
@@ -463,6 +614,7 @@ void Controller::activated(bool isActive){
 void Controller::wheelEvent(const QWheelEvent *from, const QSize &frameSize, const QSize &showSize)
 {
     if (m_inputConvert) {
+        InputTraceScope trace(m_inputTraceActive, m_inputTraceStartNs);
         m_inputConvert->wheelEvent(from, frameSize, showSize);
     }
 }
@@ -470,6 +622,7 @@ void Controller::wheelEvent(const QWheelEvent *from, const QSize &frameSize, con
 void Controller::keyEvent(const QKeyEvent *from, const QSize &frameSize, const QSize &showSize)
 {
     if (m_inputConvert) {
+        InputTraceScope trace(m_inputTraceActive, m_inputTraceStartNs);
         m_inputConvert->keyEvent(from, frameSize, showSize);
     }
 }

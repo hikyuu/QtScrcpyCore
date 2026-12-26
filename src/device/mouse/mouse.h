@@ -13,6 +13,7 @@
 #include <QTcpSocket>
 #include <QThread>
 #include <QTimer>
+#include <QVector>
 #include <QWidget>
 #include <controller.h>
 #include <iostream>
@@ -41,6 +42,9 @@ public:
     explicit MouseWorker(std::shared_ptr<MouseMailbox> mailbox, QObject *parent = nullptr);
     ~MouseWorker() override;
 
+    // 只能在 worker 线程调用：发送 count 次只读 PING 并收集 RTT（纳秒），失败时写入 error
+    void runLoopbackProbe(int count, int timeoutMs, QVector<qint64> *rttNs, QString *error);
+
 public slots:
     void connectToServer();
     void flushLatest();
@@ -48,6 +52,7 @@ public slots:
 
 signals:
     void foregroundPackageChanged(const QString &packageName);
+    void loopbackProbeReplied();
 
 private:
     void onReadyRead();
@@ -60,6 +65,9 @@ private:
     QTcpSocket *m_socket = nullptr;
     QByteArray m_readBuffer;
     QString m_lastForegroundPackage;
+    bool m_probeWaiting = false;
+    quint32 m_probeExpectedSeq = 0;
+    qint64 m_probeReplyNs = -1;
 };
 
 // 生产环境的 CursorHost 适配器：用 QApplication::activeWindow() 判断是否存在活动窗口
@@ -89,6 +97,8 @@ public:
     Mouse(QObject *parent, qsc::DeviceParams params);
     ~Mouse() override;
     void stopCapture();
+    // 通过 mouse-cursor 通道执行只读 ping/pong 回环（设备端不写剪贴板、不移动指针）
+    bool runLoopbackProbe(int count, int timeoutMs, QVector<qint64> *rttNs, QString *error);
 
 signals:
     void onMouseStop();

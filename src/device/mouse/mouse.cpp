@@ -1,7 +1,10 @@
 #include "mouse.h"
 #include "adbprocess.h"
+#include "inputlatency.h"
 #include "mouseprotocol.h"
 #include <QApplication>
+#include <QEventLoop>
+#include <QMetaObject>
 #include <QTcpSocket>
 
 /* ------------------------------ MouseWorker ------------------------------ */
@@ -56,9 +59,83 @@ void MouseWorker::onReadyRead()
     if (!m_socket) {
         return;
     }
-    const QVector<QString> changed = mouseprotocol::extractForegroundPackages(m_readBuffer, m_lastForegroundPackage, m_socket->readAll());
-    for (const QString &pkg : changed) {
+    const mouseprotocol::IncomingLineEvents events =
+        mouseprotocol::processIncomingLines(m_readBuffer, m_lastForegroundPackage, m_socket->readAll());
+    for (const QString &pkg : events.foregroundPackages) {
         emit foregroundPackageChanged(pkg);
+    }
+    for (const quint32 seq : events.pongSequences) {
+        if (m_probeWaiting && seq == m_probeExpectedSeq) {
+            m_probeWaiting = false;
+            m_probeReplyNs = qsc::monotonicNanos();
+            emit loopbackProbeReplied();
+            break;
+        }
+    }
+}
+
+void MouseWorker::runLoopbackProbe(int count, int timeoutMs, QVector<qint64> *rttNs, QString *error)
+{
+    if (rttNs) {
+        rttNs->clear();
+    }
+    if (error) {
+        error->clear();
+    }
+    if (count <= 0) {
+        return;
+    }
+    if (!m_socket || QAbstractSocket::ConnectedState != m_socket->state()) {
+        if (error) {
+            *error = QStringLiteral("mouse-cursor loopback channel not connected");
+        }
+        return;
+    }
+    if (timeoutMs < 50) {
+        timeoutMs = 50;
+    }
+    if (timeoutMs > 10000) {
+        timeoutMs = 10000;
+    }
+
+    QString failure;
+    for (int i = 0; i < count; ++i) {
+        QEventLoop loop;
+        QTimer timer;
+        timer.setSingleShot(true);
+        const QMetaObject::Connection timeoutConn = QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        const QMetaObject::Connection replyConn =
+            QObject::connect(this, &MouseWorker::loopbackProbeReplied, &loop, &QEventLoop::quit);
+
+        quint32 seq = static_cast<quint32>(qsc::monotonicNanos()) + static_cast<quint32>(i) + 1;
+        if (seq == 0) {
+            seq = 1;
+        }
+        m_probeWaiting = true;
+        m_probeExpectedSeq = seq;
+        m_probeReplyNs = -1;
+        const qint64 startNs = qsc::monotonicNanos();
+        m_socket->write(mouseprotocol::encodePingPacket(seq));
+        m_socket->flush();
+
+        timer.start(timeoutMs);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+        const bool replied = m_probeReplyNs >= 0;
+        m_probeWaiting = false;
+        m_probeExpectedSeq = 0;
+        QObject::disconnect(timeoutConn);
+        QObject::disconnect(replyConn);
+
+        if (!replied) {
+            failure = QString("mouse-cursor loopback no reply within %1 ms (old APK or channel disconnected)").arg(timeoutMs);
+            break;
+        }
+        if (rttNs) {
+            rttNs->append(m_probeReplyNs - startNs);
+        }
+    }
+    if (!failure.isEmpty() && error) {
+        *error = failure;
     }
 }
 
@@ -127,6 +204,9 @@ void MouseWorker::closeSocket()
     m_socket = nullptr;
     m_readBuffer.clear();
     m_lastForegroundPackage.clear();
+    m_probeWaiting = false;
+    m_probeExpectedSeq = 0;
+    m_probeReplyNs = -1;
 }
 
 /* --------------------------------- Mouse --------------------------------- */
@@ -158,6 +238,30 @@ Mouse::Mouse(QObject *parent, qsc::DeviceParams params) : QObject(parent), m_cur
 Mouse::~Mouse()
 {
     stopCapture();
+}
+
+bool Mouse::runLoopbackProbe(int count, int timeoutMs, QVector<qint64> *rttNs, QString *error)
+{
+    if (error) {
+        error->clear();
+    }
+    if (rttNs) {
+        rttNs->clear();
+    }
+    if (count <= 0) {
+        return true;
+    }
+    if (!m_worker || !m_workerThread.isRunning()) {
+        if (error) {
+            *error = QStringLiteral("mouse-cursor loopback worker unavailable");
+        }
+        return false;
+    }
+    MouseWorker *worker = m_worker;
+    QMetaObject::invokeMethod(worker, [worker, count, timeoutMs, rttNs, error]() {
+        worker->runLoopbackProbe(count, timeoutMs, rttNs, error);
+    }, Qt::BlockingQueuedConnection);
+    return !error || error->isEmpty();
 }
 
 void Mouse::stopCapture()

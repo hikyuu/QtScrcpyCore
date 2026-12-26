@@ -1,4 +1,5 @@
 #include "gameinputcontext.h"
+#include "gameloop.h"
 
 #include <QRandomGenerator>
 #include <QTimeLine>
@@ -7,13 +8,13 @@
 void GameInputContext::bind(const KeyMap *keyMap,
                             const QSize *showSize,
                             TouchManager *touchManager,
-                            QTimer *loopTimer,
+                            GameLoop *loop,
                             QObject *receiver)
 {
     m_keyMap = keyMap;
     m_showSize = showSize;
     m_touchManager = touchManager;
-    m_loopTimer = loopTimer;
+    m_loop = loop;
     m_receiver = receiver;
 }
 
@@ -34,8 +35,8 @@ void GameInputContext::setDragTimeoutHandler(std::function<void()> handler)
 
 void GameInputContext::ensureLoopTimerRunning()
 {
-    if (m_loopTimer && !m_loopTimer->isActive()) {
-        m_loopTimer->start();
+    if (m_loop) {
+        m_loop->ensureRunning();
     }
 }
 

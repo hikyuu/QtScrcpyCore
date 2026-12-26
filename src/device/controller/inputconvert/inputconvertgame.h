@@ -1,32 +1,28 @@
 #ifndef INPUTCONVERTGAME_H
 #define INPUTCONVERTGAME_H
 
-#include <QApplication>
-#include <QElapsedTimer>
-#include <QMutex>
-#include <QPainterPath>
 #include <QPointF>
-#include <QPointer>
-#include <QQueue>
-#include <QScreen>
-#include <QTimer>
-#include <QWidget>
+#include <QSize>
 
 #include <memory>
 
 #include "inputconvertnormal.h"
 #include "keymap.h"
 #include "touchmanager.h"
-#include "inputconvertgame_utils.h"
 #include "game/gameinputcontext.h"
-#include "../../mouse/cursorstate.h"
-
-#define MULTI_TOUCH_MAX_NUM 10
-const int MAX_HISTORY = 3; // 保留最近3个点
+#include "game/gameinputsession.h"
+#include "game/touchslots.h"
 
 class Controller;
 class InputConvertMoba;
 class AttackGesture;
+class GameLoop;
+class MouseLookController;
+class PointerController;
+class WheelGesture;
+class KeyGesture;
+class CustomMouseGesture;
+class SteerWheelController;
 
 // 生产环境的 TouchSink：把 TouchManager 的语义事件编码为 ControlMsg 并投递到 Controller。
 class ControllerTouchSink : public TouchSink
@@ -44,23 +40,25 @@ private:
     QPointer<Controller> m_controller;
 };
 
+// 游戏输入门面：只负责事件入口、KMT 路由、键位脚本装载与模块装配/生命周期；
+// 具体手势行为分别由 game/ 下的交互模块承担。
 class InputConvertGame : public InputConvertNormal
 {
     Q_OBJECT
 public:
     InputConvertGame(Controller *controller);
 
-    virtual ~InputConvertGame();
+    ~InputConvertGame() override;
 
-    virtual void mouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize);
+    void mouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize) override;
 
-    virtual void wheelEvent(const QWheelEvent *from, const QSize &frameSize, const QSize &showSize);
+    void wheelEvent(const QWheelEvent *from, const QSize &frameSize, const QSize &showSize) override;
 
-    virtual void rawMouseEvent(int dx, int dy, DWORD buttons);
+    void rawMouseEvent(int dx, int dy, DWORD buttons) override;
 
-    virtual void keyEvent(const QKeyEvent *from, const QSize &frameSize, const QSize &showSize);
+    void keyEvent(const QKeyEvent *from, const QSize &frameSize, const QSize &showSize) override;
 
-    virtual bool isCurrentCustomKeymap();
+    bool isCurrentCustomKeymap() override;
 
     const KeyMap *keyMap() const override;
 
@@ -70,63 +68,12 @@ public:
 
     void loadKeyMap(const QString &json);
 
-    virtual void setMouseMoveRefSize(const QSize &size);
+    void setMouseMoveRefSize(const QSize &size) override;
 
     void setGameMapEnabled(bool enabled) override;
 
     // 普通攻击状态变化时由 InputConvertMoba 通知，用于切换手机端指针样式
     void setAttackCursorActive(bool active);
-
-protected:
-    void updateSize(const QSize &frameSize, const QSize &showSize);
-
-    // 鼠标移动基准 = 设备物理分辨率(长边×短边)。
-    // 连接设备时由 Device 注入；未取到时回退默认值(= keymap 调参基准)。
-    QSize m_mouseMoveRefSize = QSize(3096, 2064);
-
-    void sendKeyEvent(AndroidKeyeventAction action, AndroidKeycode keyCode);
-
-    // steer wheel
-    void processSteerWheel(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-
-    // click
-    void processKeyClick(bool clickTwice, const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-
-    // click mutil
-    void processKeyClickMulti(const KeyMap::DelayClickNode *nodes, const int count, const double pressTime, const QKeyEvent *from);
-
-    // drag
-    void processKeyDrag(const QPointF &startPos, QPointF endPos, const QKeyEvent *from);
-
-    // android key
-    void processAndroidKey(AndroidKeycode androidKey, QEvent::Type type);
-
-    // mouse
-    bool processMouseClick(const QMouseEvent *from);
-
-    void processMouseClick(const QMouseEvent *from, const KeyMap::KeyMapNode &node);
-
-    bool processCustomMouseClick(const QMouseEvent *from);
-
-    bool processMouseMove(const QMouseEvent *from);
-
-    static void moveCursorTo(const QMouseEvent *from, const QPoint &localPosPixel);
-
-    bool mouseMoveStartTouch(const QPointF pos);
-
-    void mouseMoveStopTouch(bool delay);
-
-    void startMouseMoveTimer();
-
-    void stopMouseMoveTimer();
-
-    bool switchGameMap();
-
-    bool checkCursorPos(const QMouseEvent *from);
-
-    void hideMouseCursor(bool hide);
-
-    void getCurvedDelayQueue(const QPointF &start, const QPointF &end, int stepCount, QQueue<QPointF> &queuePos, QQueue<quint32> &queueTimer);
 
 signals:
 
@@ -134,89 +81,51 @@ signals:
     void mouseCursorStyleChanged(bool lolCursor);
     void mouseCursorAttackChanged(bool active);
 
-private slots:
+protected:
+    void updateSize(const QSize &frameSize, const QSize &showSize);
 
-    void onSteerWheelTimer();
-
-    void onDragTimer();
-
-    void onWheelScrollTimer();
-
-    void onWheelUpTimer();
-
-private:
-    // 与 MOBA 协作模块共享的交互状态与操作，取代原先的 friend 访问
-    GameInputContext m_context;
-#include "inputconvertgame_vars.h"
-
-    // MOBA helper module
-    InputConvertMoba *m_moba = nullptr;
-
-    void processRotaryTable(const KeyMap::KeyMapNode &node, const QKeyEvent *constpos);
-    void switchMouse(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-    void processDualMode(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-    void processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-    void setMousePos(bool b, const KeyMap::KeyMapNode &node);
-
-    void processPressRelease(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-    void switchMouse(const KeyMap::KeyMapNode &node, bool forceSwitchOn, bool forceSwitchOff);
-
-    bool processMobaWheel(const QMouseEvent *from);
-
-    bool processMobaMouseMove(const QMouseEvent *from);
-
-    void processMobaMouseMoveInternal();
-
-    bool processMobaMouseClick(const QMouseEvent *from);
-
-    void processMobaWheelKey(const QKeyEvent *from);
-
-    static double calcDistance(const QPointF &point1, const QPointF &point2);
-
-    void onWheelTimer(int key);
-
-    void processMobaSkill(const KeyMap::KeyMapNode &node, const QKeyEvent *pEvent);
-
-    void processKeyBoardBurstClick(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
-
-    void onResetMoveTimer();
-
-    void onStopMobaWheelTimer();
-
-    void dragStop();
-
-    QTimer *ensureDragDelayTimer();
-    void clearDragDelayTimer();
-
-    bool isMobaKeymap();
-
-    const KeyMap::KeyMapNode &getNode(const QKeyEvent *from);
-
-    bool checkBoundary(const QPointF &currentConvertPos) const;
-
-    bool mouseMove(const QPointF &currentConvertPos);
-
-
-    void generateArcPath(const QPointF &start, const QPointF &end);
-
-    void updatePosition(const QPointF &newPos);
-
-    bool checkOutOfBoundary(const QPoint &pos, int oneOfSevenWidth, int oneOfSevenHeight) const;
+    void sendKeyEvent(AndroidKeyeventAction action, AndroidKeycode keyCode);
 
     void activated(bool isActive) override;
 
-    void prepareToDelete() override;    
+    void prepareToDelete() override;
 
-    static QPointF pointAtPercent(const QPointF &start, const QPointF &end, double percent);
+private:
+    void stopAllInteractions(bool restoreCursor);
 
-    void mouseMove();
+    bool switchGameMap();
 
-    void onLoopTimer();
+    void processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
+    void processDualMode(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
+    void processKeyBoardBurstClick(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
 
-    // 8ms 循环按需启停：仅在有等待处理的交互状态时运行
-    void ensureLoopTimerRunning();
-    void stopLoopTimerIfIdle();
-    bool hasPendingLoopWork() const;
+    const KeyMap::KeyMapNode &getNode(const QKeyEvent *from);
+
+    QSize m_frameSize;
+    QSize m_showSize;
+    bool m_gameMap = false;
+    bool m_customNormalMouseClick = false;
+    KeyMap m_keyMap;
+
+    ControllerTouchSink m_touchSink;
+    TouchManager *m_touchManager = nullptr;
+    TouchSlots m_touchSlots;
+
+    // 与 MOBA 共享的交互状态（方向盘/技能拖拽/mouse move pending）及窄接口
+    GameInputContext m_context;
+    GameInputSession m_session;
+
+    std::unique_ptr<GameLoop> m_loop;
+    std::unique_ptr<MouseLookController> m_mouseLook;
+    std::unique_ptr<PointerController> m_pointer;
+    std::unique_ptr<WheelGesture> m_wheel;
+    std::unique_ptr<KeyGesture> m_keys;
+    std::unique_ptr<CustomMouseGesture> m_customMouse;
+    std::unique_ptr<SteerWheelController> m_steerWheel;
+    std::unique_ptr<AttackGesture> m_attack;
+
+    // MOBA helper module
+    InputConvertMoba *m_moba = nullptr;
 };
 
 #endif // INPUTCONVERTGAME_H

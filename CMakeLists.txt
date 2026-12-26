@@ -59,6 +59,8 @@ set(QSC_DEVICE_SOURCES
     src/device/android/keycodes.h
     src/device/controller/controller.h
     src/device/controller/controller.cpp
+    src/device/controller/inputlatency.h
+    src/device/controller/inputlatency.cpp
     src/device/controller/bufferutil.h
     src/device/controller/bufferutil.cpp
     src/device/controller/inputconvert/inputconvertbase.h
@@ -75,8 +77,22 @@ set(QSC_DEVICE_SOURCES
     src/device/controller/inputconvert/game/gameinputcontext.cpp
     src/device/controller/inputconvert/game/attackgesture.h
     src/device/controller/inputconvert/game/attackgesture.cpp
-    src/device/controller/inputconvert/game/mouseevent.cpp
-    src/device/controller/inputconvert/game/steerwheel.cpp
+    src/device/controller/inputconvert/game/gameinputsession.h
+    src/device/controller/inputconvert/game/gameloop.h
+    src/device/controller/inputconvert/game/gameloop.cpp
+    src/device/controller/inputconvert/game/touchslots.h
+    src/device/controller/inputconvert/game/mouselookcontroller.h
+    src/device/controller/inputconvert/game/mouselookcontroller.cpp
+    src/device/controller/inputconvert/game/pointercontroller.h
+    src/device/controller/inputconvert/game/pointercontroller.cpp
+    src/device/controller/inputconvert/game/wheelgesture.h
+    src/device/controller/inputconvert/game/wheelgesture.cpp
+    src/device/controller/inputconvert/game/keygesture.h
+    src/device/controller/inputconvert/game/keygesture.cpp
+    src/device/controller/inputconvert/game/custommousegesture.h
+    src/device/controller/inputconvert/game/custommousegesture.cpp
+    src/device/controller/inputconvert/game/steerwheelcontroller.h
+    src/device/controller/inputconvert/game/steerwheelcontroller.cpp
     src/device/controller/inputconvert/game/moba/mobautils.cpp
     src/device/controller/inputconvert/game/moba/mobawheeltogglemode.h
     src/device/controller/inputconvert/game/moba/mobawheeltogglemode.cpp

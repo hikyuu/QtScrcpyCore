@@ -80,6 +80,16 @@ public:
 
     QByteArray serializeData();
 
+    // 控制通道批量/合并：判断是否为触摸 MOVE，以及能否与同一指针的新 MOVE 合并
+    // （要求指针 id、actionButtons、buttons 一致，且两条都是 MOVE；DOWN/UP 永不合并）
+    bool isTouchMove() const;
+    bool canCoalesceTouchMove(const ControlMsg &newer) const;
+
+    // 本地时延埋点（不进入线上协议）：消息对应的 GUI 入口时刻与入队时刻（单调纳秒）
+    void setLatencyTimes(qint64 startNs, qint64 enqueueNs);
+    qint64 latencyStartNs() const;
+    qint64 latencyEnqueueNs() const;
+
 private:
     void writePosition(QBuffer &buffer, const QRect &value);
     quint16 flostToU16fp(float f);
@@ -144,6 +154,8 @@ private:
     };
 
     ControlMsgData m_data;
+    qint64 m_latencyStartNs = -1;
+    qint64 m_latencyEnqueueNs = -1;
 };
 
 #endif // CONTROLMSG_H

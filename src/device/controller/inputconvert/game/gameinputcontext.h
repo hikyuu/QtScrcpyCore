@@ -16,6 +16,7 @@
 #include "touchmanager.h"
 
 class QMouseEvent;
+class GameLoop;
 
 // 方向盘 + MOBA 轮盘共享状态（原 InputConvertGame::m_ctrlSteerWheel）
 struct SteerWheelState
@@ -97,7 +98,7 @@ public:
     GameInputContext &operator=(const GameInputContext &) = delete;
 
     // 由 InputConvertGame 构造时绑定外部资源与委托回调
-    void bind(const KeyMap *keyMap, const QSize *showSize, TouchManager *touchManager, QTimer *loopTimer, QObject *receiver);
+    void bind(const KeyMap *keyMap, const QSize *showSize, TouchManager *touchManager, GameLoop *loop, QObject *receiver);
     void setProcessCustomMouseClickHandler(std::function<bool(const QMouseEvent *)> handler);
     void setProcessMouseClickHandler(std::function<void(const QMouseEvent *, const KeyMap::KeyMapNode &)> handler);
     void setDragTimeoutHandler(std::function<void()> handler);
@@ -139,7 +140,7 @@ private:
     const KeyMap *m_keyMap = nullptr;
     const QSize *m_showSize = nullptr;
     TouchManager *m_touchManager = nullptr;
-    QTimer *m_loopTimer = nullptr;
+    GameLoop *m_loop = nullptr;
     QObject *m_receiver = nullptr;
 
     std::function<bool(const QMouseEvent *)> m_processCustomMouseClick;
