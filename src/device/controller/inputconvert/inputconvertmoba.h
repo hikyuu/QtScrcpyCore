@@ -22,6 +22,9 @@ public:
     // 按键侧 MOBA 交互的唯一入口：按固定顺序处理方位键 → 普攻修饰键 → 轮盘修饰键
     bool handleMobaInteractionKey(const QKeyEvent *from);
 
+    // 追踪 Ctrl 按下/松开：仅记录状态供手机端切换 Ctrl 指针样式，不消费事件
+    void trackMobaCtrlCursorKey(const QKeyEvent *from);
+
     bool processMobaWheel(const QMouseEvent *from);
     void stopMobaWheel();
     bool processMobaMouseClick(const QMouseEvent *from);

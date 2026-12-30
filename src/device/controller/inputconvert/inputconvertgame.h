@@ -75,11 +75,15 @@ public:
     // 普通攻击状态变化时由 InputConvertMoba 通知，用于切换手机端指针样式
     void setAttackCursorActive(bool active);
 
+    // MOBA 中 Ctrl 按下/松开时由 InputConvertMoba 通知，用于切换 Ctrl 指针样式
+    void setCtrlCursorActive(bool active);
+
 signals:
 
     void mouseCursorHided(bool hide);
     void mouseCursorStyleChanged(bool lolCursor);
     void mouseCursorAttackChanged(bool active);
+    void mouseCursorCtrlChanged(bool active);
 
 protected:
     void updateSize(const QSize &frameSize, const QSize &showSize);

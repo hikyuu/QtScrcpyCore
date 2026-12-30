@@ -128,6 +128,7 @@ signals:
     void mouseCursorHided(bool hide);
     void mouseCursorStyleChanged(bool lolCursor);
     void mouseCursorAttackChanged(bool active);
+    void mouseCursorCtrlChanged(bool active);
     // 当前键位脚本被替换/即将失效（转换器重建或销毁）时发出
     void keyMapChanged();
 

@@ -27,6 +27,8 @@ enum CursorFlag : quint32
     // 只读回环探测：前 4 字节为 uint32 序号，设备端立即回一行 {"type":"pong","seq":N}；
     // 同时置位 KEEPALIVE，旧版 APK 会按心跳帧忽略而不会移动指针
     kCursorFlagPing = 0x20,
+    // MOBA 模式按住 Ctrl（Ctrl+左键直接注入触摸）期间使用 Ctrl 指针（仅 LOL_CURSOR 置位时生效）
+    kCursorFlagCtrlCursor = 0x40,
 };
 // 前台包名/回环 pong 回传为 UTF-8 JSON 行，单行缓冲区上限防止异常数据无限增长
 const int kMaxForegroundReadBuffer = 64 * 1024;
@@ -38,6 +40,7 @@ struct EncodedCursor
     bool hideCursor = false;
     bool lolCursor = false;
     bool attackCursor = false;
+    bool ctrlCursor = false;
 };
 
 struct ForegroundLineResult
@@ -58,8 +61,8 @@ struct IncomingLineEvents
     QVector<quint32> pongSequences;
 };
 
-// 编码光标帧 flags：attack 仅在 lol 样式置位时生效
-quint32 encodeCursorFlags(bool hideCursor, bool lolCursor, bool attackCursor);
+// 编码光标帧 flags：attack / ctrl 仅在 lol 样式置位时生效
+quint32 encodeCursorFlags(bool hideCursor, bool lolCursor, bool attackCursor, bool ctrlCursor);
 // 编码 12 字节二进制帧
 QByteArray encodeCursorPacket(double x, double y, quint32 flags);
 QByteArray encodeCursorPacket(const EncodedCursor &cursor);

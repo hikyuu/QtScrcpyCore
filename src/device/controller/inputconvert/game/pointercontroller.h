@@ -26,10 +26,12 @@ public:
     void hideMouseCursor(bool hide);
     void setCursorStyle(bool lolCursor);
     void setAttackCursor(bool active);
+    void setCtrlCursor(bool active);
 
     std::function<void(bool)> onMouseCursorHided;
     std::function<void(bool)> onCursorStyleChanged;
     std::function<void(bool)> onAttackCursorChanged;
+    std::function<void(bool)> onCtrlCursorChanged;
 
 private:
     GameInputSession &m_session;

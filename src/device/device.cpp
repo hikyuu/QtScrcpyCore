@@ -286,7 +286,8 @@ void Device::initSignals()
 {
     if (m_mouse) {
         connect(m_mouse, &Mouse::foregroundPackageChanged, this, [this](const QString &packageName) {
-            if (packageName.isEmpty() || packageName == m_lastForegroundPackage) {
+            if (packageName.isEmpty() || packageName == m_lastForegroundPackage
+                || packageName == QStringLiteral("com.chetbox.mousecursor")) {
                 return;
             }
             m_lastForegroundPackage = packageName;
@@ -302,6 +303,7 @@ void Device::initSignals()
         connect(m_controller, &Controller::mouseCursorHided, m_mouse, &Mouse::onHideMouseCursor);
         connect(m_controller, &Controller::mouseCursorStyleChanged, m_mouse, &Mouse::onCursorStyleChanged);
         connect(m_controller, &Controller::mouseCursorAttackChanged, m_mouse, &Mouse::onAttackCursorChanged);
+        connect(m_controller, &Controller::mouseCursorCtrlChanged, m_mouse, &Mouse::onCtrlCursorChanged);
         connect(m_controller, &Controller::keyMapChanged, this, [this]() { emit keyMapChanged(); });
     }
     if (m_fileHandler) {
@@ -335,6 +337,10 @@ void Device::initSignals()
                 if (controlSocket) {
                     m_controller->attachControlSocket(controlSocket);
                 }
+            }
+            // 投屏连接成功后再启动 mouse-cursor 通道，避免 APK 未就绪时一次性建连失败后不再重试
+            if (success && m_mouse) {
+                m_mouse->start();
             }
             emit deviceConnected(success, m_params.serial, deviceName, size);
             if (success) {
@@ -406,11 +412,6 @@ void Device::initSignals()
 
     if (m_mouse) {
         connect(this, &Device::onMouseEvent, m_mouse, &Mouse::onMouseEvent);
-
-        connect(m_mouse, &Mouse::onMouseStop, this, [this]() {
-            disconnectDevice();
-            qDebug() << "mouse thread stop";
-        });
     }
 
     if (m_decoder) {

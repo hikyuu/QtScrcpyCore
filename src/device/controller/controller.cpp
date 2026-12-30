@@ -402,6 +402,7 @@ void Controller::updateScript(const QString &gameScript)
         });
         connect(convertGame, &InputConvertGame::mouseCursorStyleChanged, this, &Controller::mouseCursorStyleChanged);
         connect(convertGame, &InputConvertGame::mouseCursorAttackChanged, this, &Controller::mouseCursorAttackChanged);
+        connect(convertGame, &InputConvertGame::mouseCursorCtrlChanged, this, &Controller::mouseCursorCtrlChanged);
     } else {
         m_inputConvert = new InputConvertNormal(this);
     }

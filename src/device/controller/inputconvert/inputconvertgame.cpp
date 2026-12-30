@@ -88,6 +88,7 @@ InputConvertGame::InputConvertGame(Controller *controller)
     m_pointer->onMouseCursorHided = [this](bool hide) { emit mouseCursorHided(hide); };
     m_pointer->onCursorStyleChanged = [this](bool lolCursor) { emit mouseCursorStyleChanged(lolCursor); };
     m_pointer->onAttackCursorChanged = [this](bool active) { emit mouseCursorAttackChanged(active); };
+    m_pointer->onCtrlCursorChanged = [this](bool active) { emit mouseCursorCtrlChanged(active); };
 
     // GameInputContext 仍作为 InputConvertMoba 的窄接口，委托目标指向手势模块而非门面
     m_context.setProcessCustomMouseClickHandler([this](const QMouseEvent *from) {
@@ -485,6 +486,11 @@ void InputConvertGame::setGameMapEnabled(bool enabled)
 void InputConvertGame::setAttackCursorActive(bool active)
 {
     m_pointer->setAttackCursor(active);
+}
+
+void InputConvertGame::setCtrlCursorActive(bool active)
+{
+    m_pointer->setCtrlCursor(active);
 }
 
 void InputConvertGame::setMouseMoveRefSize(const QSize &size)

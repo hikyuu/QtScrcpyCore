@@ -20,6 +20,7 @@ InputConvertMoba::~InputConvertMoba()
 
 bool InputConvertMoba::handleMobaInteractionKey(const QKeyEvent *from)
 {
+    trackMobaCtrlCursorKey(from);
     // 顺序敏感：方位键与普攻修饰键先于轮盘修饰键处理
     if (handleMobaAttackDirectionKey(from)) {
         return true;
@@ -28,6 +29,20 @@ bool InputConvertMoba::handleMobaInteractionKey(const QKeyEvent *from)
         return true;
     }
     return handleMobaWheelModifierKey(from);
+}
+
+void InputConvertMoba::trackMobaCtrlCursorKey(const QKeyEvent *from)
+{
+    if (from->key() != Qt::Key_Control) {
+        return;
+    }
+    if (QEvent::KeyPress != from->type() && QEvent::KeyRelease != from->type()) {
+        return;
+    }
+    if (!m_context.keyMap().moba() || !m_game) {
+        return;
+    }
+    m_game->setCtrlCursorActive(QEvent::KeyPress == from->type());
 }
 
 bool InputConvertMoba::isMobaSkillAiming() const
@@ -532,6 +547,9 @@ void InputConvertMoba::resetMobaAttackState()
     syncAttackCursorState();
     m_wheelCancelButton = Qt::NoButton;
     m_customTouching = false;
+    if (m_game) {
+        m_game->setCtrlCursorActive(false);
+    }
 }
 
 void InputConvertMoba::syncAttackCursorState()

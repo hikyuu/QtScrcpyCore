@@ -12,13 +12,16 @@
 namespace mouseprotocol
 {
 
-quint32 encodeCursorFlags(const bool hideCursor, const bool lolCursor, const bool attackCursor)
+quint32 encodeCursorFlags(const bool hideCursor, const bool lolCursor, const bool attackCursor, const bool ctrlCursor)
 {
     quint32 flags = hideCursor ? kCursorFlagGameMap : 0u;
     if (lolCursor) {
         flags |= kCursorFlagLolCursor;
         if (attackCursor) {
             flags |= kCursorFlagAttackCursor;
+        }
+        if (ctrlCursor) {
+            flags |= kCursorFlagCtrlCursor;
         }
     }
     return flags;
@@ -37,7 +40,7 @@ QByteArray encodeCursorPacket(const double x, const double y, const quint32 flag
 
 QByteArray encodeCursorPacket(const EncodedCursor &cursor)
 {
-    return encodeCursorPacket(cursor.x, cursor.y, encodeCursorFlags(cursor.hideCursor, cursor.lolCursor, cursor.attackCursor));
+    return encodeCursorPacket(cursor.x, cursor.y, encodeCursorFlags(cursor.hideCursor, cursor.lolCursor, cursor.attackCursor, cursor.ctrlCursor));
 }
 
 QByteArray encodePingPacket(const quint32 sequence)

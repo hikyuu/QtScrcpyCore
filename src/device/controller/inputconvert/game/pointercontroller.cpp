@@ -105,3 +105,14 @@ void PointerController::setAttackCursor(bool active)
         onAttackCursorChanged(active);
     }
 }
+
+void PointerController::setCtrlCursor(bool active)
+{
+    if (m_cursorState.ctrlCursorActive() == active) {
+        return;
+    }
+    m_cursorState.onCtrlCursorChanged(active);
+    if (onCtrlCursorChanged) {
+        onCtrlCursorChanged(active);
+    }
+}

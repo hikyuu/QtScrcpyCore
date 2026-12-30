@@ -135,6 +135,10 @@ set(QSC_DEVICEMANAGE_SOURCES
     src/devicemanage/devicemanage.cpp
     src/device/mouse/mouse.cpp
     src/device/mouse/mouse.h
+    src/device/mouse/mouseworker.h
+    src/device/mouse/mouseworker.cpp
+    src/device/mouse/mouseprovisioner.h
+    src/device/mouse/mouseprovisioner.cpp
     src/device/mouse/cursorstate.h
     src/device/mouse/cursorstate.cpp
     src/device/mouse/mouseprotocol.h

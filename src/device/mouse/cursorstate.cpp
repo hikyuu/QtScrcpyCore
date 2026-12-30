@@ -15,6 +15,7 @@ CursorFrame CursorState::makeFrame(const double nx, const double ny, const bool 
     frame.hideCursor = hideCursor;
     frame.lolCursor = m_lolCursorStyle;
     frame.attackCursor = m_attackCursorActive;
+    frame.ctrlCursor = m_ctrlCursorActive;
     return frame;
 }
 
@@ -60,6 +61,7 @@ CursorFrame CursorState::onCursorStyleChanged(const bool lolCursor)
     m_lolCursorStyle = lolCursor;
     if (!m_lolCursorStyle) {
         m_attackCursorActive = false;
+        m_ctrlCursorActive = false;
     }
     if (!m_hideCursor) {
         // 非隐藏模式（例如 MOBA 自定义映射）下鼠标移动帧会带上最新样式，这里先原地刷新一次
@@ -74,6 +76,18 @@ CursorFrame CursorState::onAttackCursorChanged(const bool active)
     if (m_hideCursor || m_lolCursorStyle) {
         // 隐藏模式下鼠标坐标事件被屏蔽，非隐藏模式下也可能没有新的鼠标移动，
         // 因此普攻状态变化时都需要主动下发一帧（非隐藏模式沿用最后鼠标位置，避免指针跳到中心）
+        const double nx = m_hideCursor ? 0.5 : m_lastNx;
+        const double ny = m_hideCursor ? 0.5 : m_lastNy;
+        return makeFrame(nx, ny, m_hideCursor);
+    }
+    return CursorFrame();
+}
+
+CursorFrame CursorState::onCtrlCursorChanged(const bool active)
+{
+    m_ctrlCursorActive = active;
+    if (m_hideCursor || m_lolCursorStyle) {
+        // 与普攻一致：状态切换时主动下发一帧，非隐藏模式沿用最后鼠标位置
         const double nx = m_hideCursor ? 0.5 : m_lastNx;
         const double ny = m_hideCursor ? 0.5 : m_lastNy;
         return makeFrame(nx, ny, m_hideCursor);
