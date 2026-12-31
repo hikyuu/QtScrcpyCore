@@ -53,16 +53,6 @@ QByteArray encodePingPacket(const quint32 sequence)
     return data;
 }
 
-QByteArray encodeActivityPacket()
-{
-    QByteArray data;
-    QDataStream stream(&data, QIODevice::WriteOnly);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    stream << quint32(0) << quint32(0) << quint32(kCursorFlagKeepAlive | kCursorFlagActivity);
-    Q_ASSERT(data.size() == kCursorPacketSize);
-    return data;
-}
-
 ForegroundLineResult parseForegroundLine(const QByteArray &line)
 {
     ForegroundLineResult result;

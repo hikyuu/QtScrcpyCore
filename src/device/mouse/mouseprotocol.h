@@ -29,8 +29,6 @@ enum CursorFlag : quint32
     kCursorFlagPing = 0x20,
     // MOBA 模式按住 Ctrl（Ctrl+左键直接注入触摸）期间使用 Ctrl 指针（仅 LOL_CURSOR 置位时生效）
     kCursorFlagCtrlCursor = 0x40,
-    // 鼠标活动信号：与 KEEPALIVE 同时置位，仅刷新设备端空闲隐藏计时并重新显示指针，不更新坐标
-    kCursorFlagActivity = 0x80,
 };
 // 前台包名/回环 pong 回传为 UTF-8 JSON 行，单行缓冲区上限防止异常数据无限增长
 const int kMaxForegroundReadBuffer = 64 * 1024;
@@ -70,8 +68,6 @@ QByteArray encodeCursorPacket(double x, double y, quint32 flags);
 QByteArray encodeCursorPacket(const EncodedCursor &cursor);
 // 编码只读回环 PING 帧：uint32 序号 + uint32 保留(0) + flags(PING|KEEPALIVE)，小端
 QByteArray encodePingPacket(quint32 sequence);
-// 编码鼠标活动帧：x/y 置 0 + flags(KEEPALIVE|ACTIVITY)，旧版 APK 会按心跳忽略
-QByteArray encodeActivityPacket();
 
 // 解析单行 foreground JSON：自动 trim；空行/坏 JSON/非 foreground/空包名返回 valid=false
 ForegroundLineResult parseForegroundLine(const QByteArray &line);

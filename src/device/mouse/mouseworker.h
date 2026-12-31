@@ -48,7 +48,6 @@ public slots:
     // 连接 PC 本地转发端口并做一次 PING/PONG 握手；成功后进入 stream 状态
     void probe(quint16 port);
     void flushLatest();
-    void sendActivity();
     void closeSocket();
 
 signals:

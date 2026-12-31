@@ -739,10 +739,6 @@ void Device::rawMouseEvent(int dx, int dy, DWORD buttons){
     if (!m_controller) {
         return;
     }
-    if ((dx != 0 || dy != 0) && m_mouse) {
-        // 游戏视角映射使用原始鼠标输入，隐藏光标模式下据此刷新设备端指针活动
-        m_mouse->notifyMouseActivity();
-    }
     m_controller->rawMouseEvent(dx, dy, buttons);
     for (const auto& item : m_deviceObservers) {
         item->rawMouseEvent(dx, dy, buttons);

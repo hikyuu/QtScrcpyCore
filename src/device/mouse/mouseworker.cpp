@@ -222,14 +222,6 @@ void MouseWorker::sendHeartbeat()
     writePacket(0.0, 0.0, mouseprotocol::kCursorFlagKeepAlive);
 }
 
-void MouseWorker::sendActivity()
-{
-    if (!m_streaming || !m_socket || QAbstractSocket::ConnectedState != m_socket->state()) {
-        return;
-    }
-    m_socket->write(mouseprotocol::encodeActivityPacket());
-}
-
 void MouseWorker::writePacket(double x, double y, quint32 flags)
 {
     if (!m_streaming || !m_socket || QAbstractSocket::ConnectedState != m_socket->state()) {
