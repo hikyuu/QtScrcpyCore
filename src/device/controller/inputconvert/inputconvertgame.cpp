@@ -288,13 +288,24 @@ void InputConvertGame::keyEvent(const QKeyEvent *from, const QSize &frameSize, c
             return;
         }
     }
+    if (m_gameMap && QEvent::KeyRelease == from->type() && m_moba) {
+        // 技能抬起按按下时记录的绑定键收尾，避免先松修饰键导致 Q 与 Shift+Q 混淆
+        if (m_moba->handleMobaSkillRelease(from)) {
+            return;
+        }
+    }
     // 任意键抬起都按基础键清理暂停状态：按下和抬起若被解析为不同节点
     // （如按住 Alt 按下 Q 命中技能加点、松开 Alt 后再松开 Q 命中技能），
     // 或 KeyRelease 丢失时，避免 skillPauseTokens/skillActive 残留导致普攻永久被暂停
     if (m_gameMap && QEvent::KeyRelease == from->type() && m_attack) {
         m_attack->clearSkillInteraction(from->key());
     }
-    const KeyMap::KeyMapNode &node = getNode(from);
+    // 快速施法组合键优先于普通按键回退：精确匹配修饰掩码
+    const KeyMap::KeyMapNode *quickCastNode = nullptr;
+    if (m_gameMap) {
+        quickCastNode = m_keyMap.quickCastNodeForKey(from->key(), from->modifiers());
+    }
+    const KeyMap::KeyMapNode &node = quickCastNode ? *quickCastNode : getNode(from);
 
     // 处理开关按键
     if (m_keyMap.switchKey().type == KeyMap::AT_KEY && m_keyMap.switchKey().key == from->key()) {
@@ -316,13 +327,13 @@ void InputConvertGame::keyEvent(const QKeyEvent *from, const QSize &frameSize, c
 
     if (m_gameMap) {
         updateSize(frameSize, showSize);
-        processType(node, from);
+        processType(node, from, quickCastNode != nullptr);
     } else {
         InputConvertNormal::keyEvent(from, frameSize, showSize);
     }
 }
 
-void InputConvertGame::processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from)
+void InputConvertGame::processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from, bool quickCastBinding)
 {
     switch (node.type) {
     // 处理方向盘
@@ -359,7 +370,7 @@ void InputConvertGame::processType(const KeyMap::KeyMapNode &node, const QKeyEve
         break;
     case KeyMap::KMT_MOBA_SKILL:
         if (m_moba) {
-            m_moba->processMobaSkill(node, from);
+            m_moba->processMobaSkill(node, from, quickCastBinding);
         }
         break;
     case KeyMap::KMT_MOBA_WHEEL:

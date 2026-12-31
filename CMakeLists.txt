@@ -100,6 +100,14 @@ set(QSC_DEVICE_SOURCES
     src/device/controller/inputconvert/controlmsg.cpp
     src/device/controller/inputconvert/keymap/keymap.h
     src/device/controller/inputconvert/keymap/keymap.cpp
+    src/device/controller/inputconvert/keymap/keymaptypes.h
+    src/device/controller/inputconvert/keymap/keymapindex.h
+    src/device/controller/inputconvert/keymap/keymapindex.cpp
+    src/device/controller/inputconvert/keymap/keymapparser.h
+    src/device/controller/inputconvert/keymap/keymapparser.cpp
+    src/device/controller/inputconvert/keymap/keymapjson.cpp
+    src/device/controller/inputconvert/keymap/keymapnode.cpp
+    src/device/controller/inputconvert/keymap/keymapmoba.cpp
     src/device/controller/receiver/devicemsg.h
     src/device/controller/receiver/devicemsg.cpp
     src/device/controller/receiver/receiver.h

@@ -2,6 +2,7 @@
 #define INPUTCONVERTMOBA_H
 
 #include <QObject>
+#include <QHash>
 #include <QMap>
 #include <QMouseEvent>
 #include <QKeyEvent>
@@ -30,7 +31,9 @@ public:
     bool processMobaMouseClick(const QMouseEvent *from);
     bool processMobaMouseMove(const QMouseEvent *from);
     void processMobaMouseMoveInternal();
-    void processMobaSkill(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
+    void processMobaSkill(const KeyMap::KeyMapNode &node, const QKeyEvent *from, bool quickCastBinding = false);
+    // 技能抬起统一按按下时记录的绑定键收尾；返回 true 表示已消费
+    bool handleMobaSkillRelease(const QKeyEvent *from);
     void onStopMobaWheelTimer();
 
     bool processMobaWheelKey(const QKeyEvent *from);
@@ -62,8 +65,16 @@ private:
     AttackGesture &m_attack;
     MobaWheelToggleMode *m_toggle = nullptr;
 
+    struct MobaSkillPressState
+    {
+        int physicalKey = 0;
+        int bindingKey = 0;
+        bool quickCast = false;
+    };
+
     Qt::MouseButton m_wheelCancelButton = Qt::NoButton; // 轮盘键用于取消施法后，抬起时不再进入轮盘逻辑
     bool m_customTouching = false; // Ctrl+左键注入的触摸是否仍按住（用于拖拽移动与抬起）
+    QHash<int, MobaSkillPressState> m_activeSkillPresses; // key = 按下时的绑定键
 };
 
 #endif // INPUTCONVERTMOBA_H

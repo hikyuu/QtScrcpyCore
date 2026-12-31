@@ -99,7 +99,7 @@ private:
 
     bool switchGameMap();
 
-    void processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
+    void processType(const KeyMap::KeyMapNode &node, const QKeyEvent *from, bool quickCastBinding = false);
     void processDualMode(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
     void processKeyBoardBurstClick(const KeyMap::KeyMapNode &node, const QKeyEvent *from);
 

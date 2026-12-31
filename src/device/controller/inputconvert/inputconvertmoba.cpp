@@ -313,67 +313,110 @@ void InputConvertMoba::processMobaMouseMoveInternal()
     }
 }
 
-void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QKeyEvent *from)
+void InputConvertMoba::processMobaSkill(const KeyMap::KeyMapNode &node, const QKeyEvent *from, bool quickCastBinding)
 {
-    bool quickCast = node.data.mobaSkill.quickCast;
-    int key = from->key();
+    if (QEvent::KeyRelease == from->type()) {
+        handleMobaSkillRelease(from);
+        return;
+    }
+    if (QEvent::KeyPress != from->type()) {
+        return;
+    }
+    const bool quickCast = node.data.mobaSkill.quickCast || quickCastBinding;
+    // 快速施法组合键使用“物理键 + 修饰掩码”作为独立触摸/暂停令牌键，避免与普通技能键冲突
+    const int key = quickCastBinding ? KeyMap::bindingKey(from->key(), from->modifiers()) : from->key();
     qDebug() << "quickCast:" << quickCast;
-    if (QEvent::KeyPress == from->type()) {
-        if (node.data.mobaSkill.stopMove) {
-            if (m_context.steerWheel().mobaWheel.toggleMode) {
-                m_toggle->releaseImmediately();
-            } else {
-                stopMobaWheel();
+    if (node.data.mobaSkill.stopMove) {
+        if (m_context.steerWheel().mobaWheel.toggleMode) {
+            m_toggle->releaseImmediately();
+        } else {
+            stopMobaWheel();
+        }
+    }
+    // 技能按下：立即结束当前普攻连点触摸，并在技能交互期间禁止新的普攻 DOWN
+    const quint64 pauseToken = m_attack.beginSkillInteraction(key);
+    m_context.steerWheel().mobaWheel.quickCast = quickCast;
+    m_attack.setSkillActive(true);
+    const double skillRatio = node.data.mobaSkill.skillRatio;
+
+    m_context.steerWheel().mobaWheel.skillRatio = skillRatio;
+    const QPointF clickPos = node.data.mobaSkill.keyNode.pos;
+    m_context.dragDelay().startPos = clickPos;
+
+    if (quickCast) {
+        m_activeSkillPresses.insert(key, { from->key(), key, true });
+        const auto h = m_context.touchManager()->begin(key, clickPos);
+        QTimer::singleShot(MOBA_QUICK_CAST_PRESS_MS, m_game, [this, h, key, clickPos, pauseToken] {
+            m_context.touchManager()->end(h, clickPos);
+            qDebug() << "key:" << key;
+            m_activeSkillPresses.remove(key);
+            m_attack.endSkillInteraction(key, pauseToken);
+            m_attack.setSkillActive(false);
+        });
+        return;
+    }
+    const auto h = m_context.touchManager()->begin(key, clickPos);
+    if (!h.valid()) {
+        m_attack.endSkillInteraction(key, pauseToken);
+        m_attack.setSkillActive(false);
+        return;
+    }
+    m_activeSkillPresses.insert(key, { from->key(), key, false });
+    const QPointF &localPos = m_context.steerWheel().mobaWheel.localPos;
+    const QPointF rawPos{ localPos.x() / m_context.showSize().width(), localPos.y() / m_context.showSize().height() };
+    const QPointF distance = GameInputContext::calcPerspectiveSkillDistance(rawPos, m_context.steerWheel().mobaWheel.characterCenterPos, skillRatio);
+    const QPointF endPos{ m_context.dragDelay().startPos + distance };
+
+    auto &dragDelay = m_context.dragDelay();
+    dragDelay.allowUp = false;
+    dragDelay.timer = m_context.createDragDelayTimer();
+    m_context.dragDelay().pressKey = key;
+    m_context.dragDelay().queuePos.clear();
+    m_context.dragDelay().queueTimer.clear();
+
+    m_context.dragDelay().path = generateLinePath(clickPos, endPos);
+    GameInputContext::getDelayQueue(m_context.dragDelay().queuePos, m_context.dragDelay().queueTimer, false, 4, 0, 4, m_context.dragDelay().path);
+    m_context.dragDelay().timer->start();
+}
+
+bool InputConvertMoba::handleMobaSkillRelease(const QKeyEvent *from)
+{
+    if (!from || QEvent::KeyRelease != from->type() || m_activeSkillPresses.isEmpty()) {
+        return false;
+    }
+    const int physicalKey = from->key();
+    int exactBinding = KeyMap::bindingKey(physicalKey, from->modifiers());
+    auto it = m_activeSkillPresses.find(exactBinding);
+    if (it == m_activeSkillPresses.end() && exactBinding != physicalKey) {
+        it = m_activeSkillPresses.find(physicalKey);
+    }
+    if (it == m_activeSkillPresses.end()) {
+        // 修饰键先于主键松开时，按物理键回退匹配仍处于按下状态的技能
+        for (auto scan = m_activeSkillPresses.begin(); scan != m_activeSkillPresses.end(); ++scan) {
+            if (scan.value().physicalKey == physicalKey) {
+                it = scan;
+                break;
             }
         }
-        // 技能按下：立即结束当前普攻连点触摸，并在技能交互期间禁止新的普攻 DOWN
-        const quint64 pauseToken = m_attack.beginSkillInteraction(from->key());
-        m_context.steerWheel().mobaWheel.quickCast = quickCast;
-        m_attack.setSkillActive(true);
-        const double skillRatio = node.data.mobaSkill.skillRatio;
-
-        m_context.steerWheel().mobaWheel.skillRatio = skillRatio;
-        const QPointF clickPos = node.data.mobaSkill.keyNode.pos;
-        m_context.dragDelay().startPos = clickPos;
-
-        if (quickCast) {
-            const auto h = m_context.touchManager()->begin(from->key(), clickPos);
-            QTimer::singleShot(MOBA_QUICK_CAST_PRESS_MS, m_game, [this, h, key, clickPos, pauseToken] {
-                m_context.touchManager()->end(h, clickPos);
-                qDebug() << "key:" << key;
-                m_attack.endSkillInteraction(key, pauseToken);
-                m_attack.setSkillActive(false);
-            });
-            return;
-        }
-        const auto h = m_context.touchManager()->begin(from->key(), clickPos);
-        if (!h.valid()) {
-            m_attack.endSkillInteraction(from->key(), pauseToken);
-            m_attack.setSkillActive(false);
-            return;
-        }
-        const QPointF &localPos = m_context.steerWheel().mobaWheel.localPos;
-        const QPointF rawPos{ localPos.x() / m_context.showSize().width(), localPos.y() / m_context.showSize().height() };
-        const QPointF distance = GameInputContext::calcPerspectiveSkillDistance(rawPos, m_context.steerWheel().mobaWheel.characterCenterPos, skillRatio);
-        const QPointF endPos{ m_context.dragDelay().startPos + distance };
-
-        auto &dragDelay = m_context.dragDelay();
-        dragDelay.allowUp = false;
-        dragDelay.timer = m_context.createDragDelayTimer();
-        m_context.dragDelay().pressKey = from->key();
-        m_context.dragDelay().queuePos.clear();
-        m_context.dragDelay().queueTimer.clear();
-
-        m_context.dragDelay().path = generateLinePath(clickPos, endPos);
-        GameInputContext::getDelayQueue(m_context.dragDelay().queuePos, m_context.dragDelay().queueTimer, false, 4, 0, 4, m_context.dragDelay().path);
-        m_context.dragDelay().timer->start();
-    } else if (QEvent::KeyRelease == from->type() && !quickCast) {
+    }
+    if (it == m_activeSkillPresses.end()) {
+        return false;
+    }
+    const MobaSkillPressState state = it.value();
+    m_activeSkillPresses.erase(it);
+    if (state.quickCast) {
+        // 快速施法由按下时的定时器统一抬起触摸并结束暂停令牌
+        return true;
+    }
+    const int bindingKey = state.bindingKey;
+    if (m_context.dragDelay().timer) {
         delete m_context.dragDelay().timer;
         m_context.dragDelay().timer = nullptr;
-        m_context.dragDelay().allowUp = true;
-        m_context.touchManager()->end(m_context.touchManager()->handleForKey(from->key()), m_context.dragDelay().currentPos);
-        m_attack.clearSkillInteraction(from->key());
     }
+    m_context.dragDelay().allowUp = true;
+    m_context.touchManager()->end(m_context.touchManager()->handleForKey(bindingKey), m_context.dragDelay().currentPos);
+    m_attack.clearSkillInteraction(bindingKey);
+    return true;
 }
 
 void InputConvertMoba::onStopMobaWheelTimer()
@@ -547,6 +590,7 @@ void InputConvertMoba::resetMobaAttackState()
     syncAttackCursorState();
     m_wheelCancelButton = Qt::NoButton;
     m_customTouching = false;
+    m_activeSkillPresses.clear();
     if (m_game) {
         m_game->setCtrlCursorActive(false);
     }
