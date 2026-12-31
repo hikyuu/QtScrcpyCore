@@ -6,6 +6,7 @@
 #include "mouseprovisioner.h"
 #include "mouseworker.h"
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QMouseEvent>
 #include <QSize>
 #include <QString>
@@ -44,6 +45,8 @@ public:
     // 通过 mouse-cursor 通道执行只读 ping/pong 回环（设备端不写剪贴板、不移动指针）
     bool runLoopbackProbe(int count, int timeoutMs, QVector<qint64> *rttNs, QString *error);
     ChannelState channelState() const { return m_channelState; }
+    // 隐藏光标（准心）模式下的鼠标活动：限频发送活动心跳，让设备端空闲隐藏后可重新显示指针
+    void notifyMouseActivity();
 
 public slots:
     void onMouseEvent(const QMouseEvent *from, const QSize &frameSize, const QSize &showSize);
@@ -63,6 +66,7 @@ signals:
     // 跨线程事件驱动发送：坐标通过 m_mailbox 传递，只保留最新值；worker 忙时自动合并，不会排队堆积
     void requestProbe(quint16 port);
     void requestFlush();
+    void requestActivity();
 
 private:
     QString m_serial;
@@ -79,6 +83,7 @@ private:
     ChannelState m_channelState = StateStopped;
     QString m_stateDetail;
     bool m_active = false;
+    QElapsedTimer m_activityThrottle;
 
     void enqueueFrame(const CursorFrame &frame);
     void setState(ChannelState state, const QString &detail);

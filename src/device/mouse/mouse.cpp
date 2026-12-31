@@ -2,6 +2,12 @@
 #include <QDebug>
 #include <QMetaObject>
 
+namespace
+{
+// 隐藏光标模式下活动心跳的限频间隔：只需远小于设备端 5 秒空闲隐藏阈值
+const int kActivityIntervalMs = 100;
+}
+
 /* --------------------------------- Mouse --------------------------------- */
 
 bool QtWindowCursorHost::hasActiveWindow() const
@@ -38,6 +44,7 @@ void Mouse::start()
     connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(this, &Mouse::requestProbe, m_worker, &MouseWorker::probe);
     connect(this, &Mouse::requestFlush, m_worker, &MouseWorker::flushLatest);
+    connect(this, &Mouse::requestActivity, m_worker, &MouseWorker::sendActivity);
     connect(m_worker, &MouseWorker::probeSucceeded, m_provisioner, &MouseProvisioner::onProbeSucceeded);
     connect(m_worker, &MouseWorker::probeFailed, this, &Mouse::onProbeFailed);
     connect(m_worker, &MouseWorker::connectionLost, m_provisioner, &MouseProvisioner::onConnectionLost);
@@ -169,7 +176,23 @@ void Mouse::onMouseEvent(const QMouseEvent *from, const QSize &frameSize, const 
 {
     // CursorState 负责隐藏时屏蔽与归一化，Mouse 只把有效帧交给 worker
     const CursorFrame frame = m_cursor.onMouseMove(from->localPos(), frameSize, showSize);
-    enqueueFrame(frame);
+    if (frame.valid) {
+        enqueueFrame(frame);
+    } else {
+        notifyMouseActivity();
+    }
+}
+
+void Mouse::notifyMouseActivity()
+{
+    if (!m_cursor.hideCursor() || !m_active || !m_worker) {
+        return;
+    }
+    if (m_activityThrottle.isValid() && m_activityThrottle.elapsed() < kActivityIntervalMs) {
+        return;
+    }
+    m_activityThrottle.restart();
+    emit requestActivity();
 }
 
 void Mouse::onHideMouseCursor(const bool hide)
